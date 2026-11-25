@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chat · FastAPI Study</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='/chat.css') }}">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span class="brand-name">FastAPI Study Chat</span>
+      </div>
+      <button id="clear-button" class="ghost-button" type="button">清空对话</button>
+    </header>
+
+    <main id="conversation" class="conversation" aria-live="polite" aria-label="对话内容">
+      <div id="empty-state" class="empty-state">
+        <h1>有什么可以帮你？</h1>
+        <p class="empty-hint">消息由后端转发 LLM 生成。</p>
+        <div class="suggestions">
+          <button class="suggestion" type="button" data-prompt="用一句话解释什么是 FastAPI">用一句话解释什么是 FastAPI</button>
+          <button class="suggestion" type="button" data-prompt="帮我写一个用 Python 读取文件的例子">用 Python 读取文件</button>
+          <button class="suggestion" type="button" data-prompt="今天适合跑步吗？">今天适合跑步吗？</button>
+        </div>
+      </div>
+      <div id="messages" class="messages"></div>
+    </main>
+
+    <footer class="composer-wrap">
+      <form id="composer" class="composer">
+        <label class="sr-only" for="input">输入消息</label>
+        <textarea id="input" rows="1" placeholder="给机器人发送消息…" autocomplete="off"></textarea>
+        <button id="send-button" class="send-button" type="submit" aria-label="发送" disabled>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 13V3M8 3L3.5 7.5M8 3l4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </form>
+      <p class="hint">Enter 发送，Shift + Enter 换行 · 回复由模型生成</p>
+    </footer>
+  </div>
+  <script src="{{ url_for('static', path='/vendor/axios.min.js') }}" defer></script>
+  <script src="{{ url_for('static', path='/chat.js') }}" defer></script>
+</body>
+</html>
