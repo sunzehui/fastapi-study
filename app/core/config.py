@@ -5,6 +5,7 @@ class Config(BaseSettings):
     api_key: str
     base_url: str
     model: str
+    database_url: str
 
     # 指定读取 .env 文件
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
