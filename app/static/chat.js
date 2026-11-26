@@ -91,6 +91,13 @@ async function typeOut(bubble, text, token) {
   node.textContent = text;
 }
 
+function errorMessage(error) {
+  const detail = error.response?.data?.detail;
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) return detail.map((item) => item.msg ?? String(item)).join("；");
+  return error.message ?? String(error);
+}
+
 // 唯一需要改的地方：以后接真实接口时替换这个函数即可。
 async function getReply(text) {
   try {
@@ -98,7 +105,7 @@ async function getReply(text) {
     historyMessage.push(data);
     return data.content ?? JSON.stringify(data);
   } catch (error) {
-    return `请求失败：${error.message ?? error}`;
+    return `请求失败：${errorMessage(error)}`;
   }
 }
 
