@@ -1,10 +1,15 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from openai.types.chat import ChatCompletionMessageParam
 
 from fastapi.responses import StreamingResponse
 
 from pydantic import BaseModel
+from sqlmodel import Session
+
+from ..core.database import get_session, session_scope
+from ..model.chat import ChatSession
 from ..service.llm import chat_completion, event_generator
+from ..service.session import append_message
 
 router = APIRouter(
     prefix="/api/chat",
@@ -18,10 +23,11 @@ MAX_CONTEXT_CHARS = 2_000_000  # 约 100w token
 class ChatRequest(BaseModel):
     q: str
     messages: list[ChatCompletionMessageParam] = []
+    session_id: str
 
 
 @router.post("")
-def chat(body: ChatRequest):
+def chat(body: ChatRequest, db: Session = Depends(get_session)):
     # 参数验证
     if(len(body.q) == 0):
         raise HTTPException(status_code=400, detail="未输入任何字符！")
@@ -31,12 +37,21 @@ def chat(body: ChatRequest):
     
     if len(body.q) + history_len > MAX_CONTEXT_CHARS:
         raise HTTPException(status_code=400, detail="超过最大上下文，请开启新对话")
-    return chat_completion(
-        [
-            *body.messages,
-            {"role": "user", "content": body.q},
-        ]
-    )
+
+    chat_session = db.get(ChatSession, body.session_id)
+    if chat_session is None:
+        raise HTTPException(status_code=404, detail="会话不存在")
+
+    messages = [
+        *body.messages,
+        {"role": "user", "content": body.q},
+    ]
+    append_message(db, chat_session, "user", body.q)
+
+    message = chat_completion(messages)
+
+    append_message(db, chat_session, "assistant", message.content or "")
+    return message
 
 
 @router.post("/stream")
@@ -45,8 +60,21 @@ async def stream(body: ChatRequest):
         *body.messages,
         {"role": "user", "content": body.q},
     ]
+  with session_scope() as db:
+      chat_session = db.get(ChatSession, body.session_id)
+      if chat_session is None:
+          raise HTTPException(status_code=404, detail="会话不存在")
+      append_message(db, chat_session, "user", body.q)
+
+  def save_reply(text: str) -> None:
+      with session_scope() as db:
+          chat_session = db.get(ChatSession, body.session_id)
+          if chat_session is None:
+              return
+          append_message(db, chat_session, "assistant", text)
+
   return StreamingResponse(
-    event_generator(historyMsg),
+    event_generator(historyMsg, on_finish=save_reply),
       media_type="text/event-stream",
       headers={
         "Cache-Control": "no-cache",
