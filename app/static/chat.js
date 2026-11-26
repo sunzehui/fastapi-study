@@ -4,9 +4,31 @@ const emptyState = document.getElementById("empty-state");
 const form = document.getElementById("composer");
 const input = document.getElementById("input");
 const sendButton = document.getElementById("send-button");
-const clearButton = document.getElementById("clear-button");
 const modeButtons = document.querySelectorAll(".mode-option");
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const sidebar = document.getElementById("sidebar");
+const sidebarToggle = document.getElementById("sidebar-toggle");
+const sidebarOverlay = document.getElementById("sidebar-overlay");
+const newChatButton = document.getElementById("new-chat");
+const sessionListEl = document.getElementById("session-list");
+const sessionEmpty = document.getElementById("session-empty");
+const chatTitle = document.getElementById("chat-title");
+
+const store = window.ChatSessions.createClient(window.axios);
+
+let sessionsCache = [];
+
+async function refreshSessions() {
+  try {
+    sessionsCache = await store.list();
+  } catch {
+    sessionsCache = [];
+  }
+  renderSessionList(sessionsCache);
+  const active = sessionsCache.find((item) => item.id === activeSessionId);
+  if (active) chatTitle.textContent = active.title;
+  return sessionsCache;
+}
 
 let mode = "stream";
 let streaming = false;
@@ -14,6 +36,7 @@ let composing = false;
 let follow = true;
 let generation = 0;
 let activeController = null;
+let activeSessionId = null;
 const historyMessage = [];
 
 function nearBottom() {
@@ -50,6 +73,8 @@ function setStreaming(value) {
   streaming = value;
   updateSendState();
   updateModeState();
+  newChatButton.disabled = value;
+  sessionListEl.classList.toggle("is-busy", value);
 }
 
 function autoGrow() {
@@ -93,9 +118,158 @@ function errorMessage(error) {
   return error.message ?? String(error);
 }
 
-function appendTurn(userText, assistantText) {
-  historyMessage.push({ role: "user", content: userText });
-  historyMessage.push({ role: "assistant", content: assistantText });
+const DELETE_ICON =
+  '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">' +
+  '<path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+
+function formatTime(timestamp) {
+  const date = new Date(timestamp);
+  const now = new Date();
+  const pad = (value) => String(value).padStart(2, "0");
+  if (date.toDateString() === now.toDateString()) {
+    return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  }
+  if (date.getFullYear() === now.getFullYear()) {
+    return `${date.getMonth() + 1}月${date.getDate()}日`;
+  }
+  return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
+}
+
+function recordMessage(role, content) {
+  historyMessage.push({ role, content });
+}
+
+function renderSessionList(sessions) {
+  sessionListEl.replaceChildren();
+  sessionEmpty.hidden = sessions.length > 0;
+
+  for (const session of sessions) {
+    const item = document.createElement("li");
+    item.className = "session-item";
+    if (session.id === activeSessionId) item.classList.add("active");
+
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "session-open";
+    if (session.id === activeSessionId) open.setAttribute("aria-current", "true");
+    const title = document.createElement("span");
+    title.className = "session-title";
+    title.textContent = session.title;
+    const time = document.createElement("span");
+    time.className = "session-time";
+    time.textContent = formatTime(session.updated_at);
+    open.append(title, time);
+    open.addEventListener("click", () => openSession(session.id));
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "session-delete";
+    remove.title = "删除会话";
+    remove.setAttribute("aria-label", `删除会话：${session.title}`);
+    remove.innerHTML = DELETE_ICON;
+    remove.addEventListener("click", () => removeSession(session.id));
+
+    item.append(open, remove);
+    sessionListEl.append(item);
+  }
+}
+
+function renderMessages(messages) {
+  generation += 1;
+  activeController?.abort();
+  activeController = null;
+  setStreaming(false);
+  historyMessage.length = 0;
+  messagesEl.replaceChildren();
+  for (const message of messages) {
+    if (message.role !== "user" && message.role !== "assistant") continue;
+    historyMessage.push({ role: message.role, content: message.content });
+    createMessage(message.role, message.content);
+  }
+  setEmpty(messages.length === 0);
+}
+
+async function openSession(id) {
+  if (streaming || id === activeSessionId) {
+    closeSidebar();
+    return;
+  }
+  try {
+    const session = await store.get(id);
+    activeSessionId = session.id;
+    store.setActiveId(session.id);
+    renderMessages(session.messages);
+    chatTitle.textContent = session.title;
+    scrollToBottom(true);
+    closeSidebar();
+    input.focus();
+  } catch {
+    await refreshSessions();
+  }
+}
+
+function startDraft() {
+  generation += 1;
+  activeController?.abort();
+  activeController = null;
+  setStreaming(false);
+  activeSessionId = null;
+  store.setActiveId(null);
+  historyMessage.length = 0;
+  messagesEl.replaceChildren();
+  setEmpty(true);
+  chatTitle.textContent = "新对话";
+  renderSessionList(sessionsCache);
+  scrollToBottom(true);
+  input.focus();
+}
+
+function newChat() {
+  if (streaming) return;
+  if (!activeSessionId && historyMessage.length === 0) {
+    closeSidebar();
+    input.focus();
+    return;
+  }
+  startDraft();
+  closeSidebar();
+}
+
+async function removeSession(id) {
+  if (streaming) return;
+  try {
+    await store.remove(id);
+  } catch {
+    return;
+  }
+  if (id !== activeSessionId) {
+    await refreshSessions();
+    return;
+  }
+  activeSessionId = null;
+  store.setActiveId(null);
+  const sessions = await refreshSessions();
+  const next = sessions[0];
+  if (!next) {
+    startDraft();
+    return;
+  }
+  await openSession(next.id);
+}
+
+function openSidebar() {
+  sidebar.classList.add("open");
+  sidebarToggle.setAttribute("aria-expanded", "true");
+  sidebarOverlay.hidden = false;
+}
+
+function closeSidebar() {
+  if (!sidebar.classList.contains("open")) return;
+  const hadFocus = sidebar.contains(document.activeElement);
+  sidebar.classList.remove("open");
+  sidebarToggle.setAttribute("aria-expanded", "false");
+  sidebarOverlay.hidden = true;
+  if (hadFocus) sidebarToggle.focus();
 }
 
 function createTypewriter(node, alive) {
@@ -191,7 +365,7 @@ async function streamReply(text, messages, bubble, token, hideTyping, controller
   try {
     const response = await axios.post(
       "/api/chat/stream",
-      { q: text, messages },
+      { q: text, messages, session_id: activeSessionId },
       {
         signal: controller.signal,
         onDownloadProgress: (progress) => {
@@ -250,6 +424,25 @@ async function send() {
   input.value = "";
   autoGrow();
   setEmpty(false);
+
+  if (!activeSessionId) {
+    try {
+      const session = await store.create();
+      activeSessionId = session.id;
+      store.setActiveId(session.id);
+      sessionsCache = [session, ...sessionsCache];
+      renderSessionList(sessionsCache);
+    } catch {
+      setStreaming(false);
+      input.value = text;
+      autoGrow();
+      updateSendState();
+      return;
+    }
+  }
+
+  const requestMessages = historyMessage.slice();
+  recordMessage("user", text);
   createMessage("user", text);
   scrollToBottom(true);
 
@@ -257,7 +450,6 @@ async function send() {
   scrollToBottom(true);
   const hideTyping = showTyping(bubble);
 
-  const requestMessages = historyMessage.slice();
   const controller = new AbortController();
   activeController = controller;
 
@@ -272,26 +464,30 @@ async function send() {
         controller
       );
       if (token !== generation) return;
-      if (reply) appendTurn(text, reply);
+      if (reply) recordMessage("assistant", reply);
+      else if (bubble.textContent) recordMessage("assistant", bubble.textContent);
     } else {
       const { data } = await axios.post(
         "/api/chat",
-        { q: text, messages: requestMessages },
+        { q: text, messages: requestMessages, session_id: activeSessionId },
         { signal: controller.signal }
       );
       if (token !== generation) return;
       const reply = typeof data.content === "string" ? data.content : JSON.stringify(data);
       bubble.textContent = reply;
       scrollToBottom();
-      appendTurn(text, reply);
+      recordMessage("assistant", reply);
     }
   } catch (error) {
     if (token !== generation || axios.isCancel?.(error)) return;
     hideTyping();
-    bubble.textContent = `请求失败：${errorMessage(error)}`;
+    const message = `请求失败：${errorMessage(error)}`;
+    bubble.textContent = message;
+    recordMessage("assistant", message);
   } finally {
     if (activeController === controller) activeController = null;
     if (token === generation) {
+      await refreshSessions();
       setStreaming(false);
       scrollToBottom();
       input.focus();
@@ -299,21 +495,24 @@ async function send() {
   }
 }
 
-function clearConversation() {
-  generation += 1;
-  activeController?.abort();
-  activeController = null;
-  setStreaming(false);
-  historyMessage.length = 0;
-  hideTypingAll();
-  messagesEl.replaceChildren();
-  setEmpty(true);
-  scrollToBottom(true);
-  input.focus();
-}
-
-function hideTypingAll() {
-  document.querySelectorAll(".typing").forEach((node) => node.remove());
+async function boot() {
+  const sessions = await refreshSessions();
+  const lastId = store.getActiveId();
+  const target = sessions.find((item) => item.id === lastId) ?? sessions[0];
+  if (!target) {
+    startDraft();
+    return;
+  }
+  try {
+    const session = await store.get(target.id);
+    activeSessionId = session.id;
+    store.setActiveId(session.id);
+    renderMessages(session.messages);
+    chatTitle.textContent = session.title;
+    scrollToBottom(true);
+  } catch {
+    startDraft();
+  }
 }
 
 form.addEventListener("submit", (event) => {
@@ -354,7 +553,24 @@ input.addEventListener("keydown", (event) => {
   }
 });
 
-clearButton.addEventListener("click", clearConversation);
+newChatButton.addEventListener("click", newChat);
+
+sidebarToggle.addEventListener("click", () => {
+  if (sidebar.classList.contains("open")) closeSidebar();
+  else openSidebar();
+});
+
+sidebarOverlay.addEventListener("click", closeSidebar);
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeSidebar();
+});
+
+window
+  .matchMedia("(min-width: 769px)")
+  .addEventListener("change", (event) => {
+    if (event.matches) closeSidebar();
+  });
 
 document.querySelectorAll(".suggestion").forEach((button) => {
   button.addEventListener("click", () => {
@@ -365,8 +581,7 @@ document.querySelectorAll(".suggestion").forEach((button) => {
   });
 });
 
-setEmpty(true);
 updateSendState();
 updateModeState();
 autoGrow();
-input.focus();
+boot();
