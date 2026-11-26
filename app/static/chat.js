@@ -5,15 +5,16 @@ const form = document.getElementById("composer");
 const input = document.getElementById("input");
 const sendButton = document.getElementById("send-button");
 const clearButton = document.getElementById("clear-button");
+const modeButtons = document.querySelectorAll(".mode-option");
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
+let mode = "stream";
 let streaming = false;
 let composing = false;
 let follow = true;
 let generation = 0;
-const historyMessage = []
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let activeController = null;
+const historyMessage = [];
 
 function nearBottom() {
   return (
@@ -36,6 +37,19 @@ function setEmpty(visible) {
 
 function updateSendState() {
   sendButton.disabled = streaming || input.value.trim() === "";
+}
+
+function updateModeState() {
+  modeButtons.forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
+    button.disabled = streaming;
+  });
+}
+
+function setStreaming(value) {
+  streaming = value;
+  updateSendState();
+  updateModeState();
 }
 
 function autoGrow() {
@@ -72,25 +86,6 @@ function showTyping(bubble) {
   return () => dots.remove();
 }
 
-async function typeOut(bubble, text, token) {
-  const node = document.createElement("span");
-  bubble.append(node);
-
-  if (reduceMotion.matches) {
-    node.textContent = text;
-    return;
-  }
-
-  const step = Math.max(1, Math.ceil(text.length / 110));
-  for (let i = 0; i < text.length; i += step) {
-    if (token !== generation) return;
-    node.textContent = text.slice(0, i + step);
-    scrollToBottom();
-    await sleep(16);
-  }
-  node.textContent = text;
-}
-
 function errorMessage(error) {
   const detail = error.response?.data?.detail;
   if (typeof detail === "string") return detail;
@@ -98,15 +93,149 @@ function errorMessage(error) {
   return error.message ?? String(error);
 }
 
-// 唯一需要改的地方：以后接真实接口时替换这个函数即可。
-async function getReply(text) {
-  try {
-    const { data } = await axios.post("/api/chat", { q: text, messages: historyMessage});
-    historyMessage.push(data);
-    return data.content ?? JSON.stringify(data);
-  } catch (error) {
-    return `请求失败：${errorMessage(error)}`;
+function appendTurn(userText, assistantText) {
+  historyMessage.push({ role: "user", content: userText });
+  historyMessage.push({ role: "assistant", content: assistantText });
+}
+
+function createTypewriter(node, alive) {
+  let pending = "";
+  let visible = "";
+  let timer = null;
+  let onIdle = null;
+
+  function settle() {
+    if (!onIdle) return;
+    const resolve = onIdle;
+    onIdle = null;
+    resolve();
   }
+
+  function pump() {
+    timer = null;
+    if (!alive()) {
+      pending = "";
+      settle();
+      return;
+    }
+    if (!pending) {
+      settle();
+      return;
+    }
+    const step = Math.max(1, Math.ceil(pending.length / 40));
+    visible += pending.slice(0, step);
+    pending = pending.slice(step);
+    node.textContent = visible;
+    scrollToBottom();
+    timer = setTimeout(pump, 16);
+  }
+
+  function start() {
+    if (!timer) timer = setTimeout(pump, 16);
+  }
+
+  return {
+    push(chunk) {
+      if (reduceMotion.matches) {
+        visible += chunk;
+        node.textContent = visible;
+        scrollToBottom();
+        return;
+      }
+      pending += chunk;
+      start();
+    },
+    finish() {
+      if (!pending) return Promise.resolve();
+      return new Promise((resolve) => {
+        onIdle = resolve;
+        start();
+      });
+    },
+    cancel() {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      pending = "";
+      settle();
+    },
+  };
+}
+
+async function streamReply(text, messages, bubble, token, hideTyping, controller) {
+  const node = document.createElement("span");
+  bubble.append(node);
+
+  let reply = "";
+  let failure = null;
+  let readOffset = 0;
+  const writer = createTypewriter(node, () => token === generation);
+
+  const parser = window.SseParser.createSseParser((payload) => {
+    if (token !== generation || payload === "[DONE]") return;
+    let data;
+    try {
+      data = JSON.parse(payload);
+    } catch {
+      return;
+    }
+    if (typeof data.error === "string") {
+      failure = data.error;
+      return;
+    }
+    if (typeof data.content !== "string" || data.content === "") return;
+    if (!reply) hideTyping();
+    reply += data.content;
+    writer.push(data.content);
+  });
+
+  try {
+    const response = await axios.post(
+      "/api/chat/stream",
+      { q: text, messages },
+      {
+        signal: controller.signal,
+        onDownloadProgress: (progress) => {
+          const body = progress.event?.target?.responseText;
+          if (!body || body.length <= readOffset) return;
+          parser.push(body.slice(readOffset));
+          readOffset = body.length;
+        },
+      }
+    );
+    if (token !== generation) {
+      writer.cancel();
+      return null;
+    }
+    if (typeof response.data === "string" && response.data.length > readOffset) {
+      parser.push(response.data.slice(readOffset));
+      readOffset = response.data.length;
+    }
+  } catch (error) {
+    if (token !== generation || axios.isCancel?.(error)) {
+      writer.cancel();
+      return null;
+    }
+    failure = failure ?? errorMessage(error);
+  }
+
+  if (token !== generation) {
+    writer.cancel();
+    return null;
+  }
+
+  hideTyping();
+  await writer.finish();
+  if (token !== generation) return null;
+
+  if (failure) {
+    node.textContent = reply ? `${reply}\n\n[中断：${failure}]` : `请求失败：${failure}`;
+    return null;
+  }
+  if (!reply) {
+    node.textContent = "（模型没有返回内容）";
+    return null;
+  }
+  return reply;
 }
 
 // 发送消息 处理函数
@@ -115,12 +244,11 @@ async function send() {
   if (!text || streaming) return;
 
   const token = ++generation;
-  streaming = true;
+  setStreaming(true);
   follow = true;
 
   input.value = "";
   autoGrow();
-  updateSendState();
   setEmpty(false);
   createMessage("user", text);
   scrollToBottom(true);
@@ -129,26 +257,58 @@ async function send() {
   scrollToBottom(true);
   const hideTyping = showTyping(bubble);
 
-  const reply = await getReply(text);
-  if (token !== generation) return;
+  const requestMessages = historyMessage.slice();
+  const controller = new AbortController();
+  activeController = controller;
 
-  hideTyping();
-  await typeOut(bubble, reply, token);
-  if (token !== generation) return;
-
-  streaming = false;
-  updateSendState();
-  scrollToBottom();
-  input.focus();
+  try {
+    if (mode === "stream") {
+      const reply = await streamReply(
+        text,
+        requestMessages,
+        bubble,
+        token,
+        hideTyping,
+        controller
+      );
+      if (token !== generation) return;
+      if (reply) appendTurn(text, reply);
+    } else {
+      const { data } = await axios.post(
+        "/api/chat",
+        { q: text, messages: requestMessages },
+        { signal: controller.signal }
+      );
+      if (token !== generation) return;
+      const reply = typeof data.content === "string" ? data.content : JSON.stringify(data);
+      bubble.textContent = reply;
+      scrollToBottom();
+      appendTurn(text, reply);
+    }
+  } catch (error) {
+    if (token !== generation || axios.isCancel?.(error)) return;
+    hideTyping();
+    bubble.textContent = `请求失败：${errorMessage(error)}`;
+  } finally {
+    if (activeController === controller) activeController = null;
+    if (token === generation) {
+      setStreaming(false);
+      scrollToBottom();
+      input.focus();
+    }
+  }
 }
 
 function clearConversation() {
   generation += 1;
-  streaming = false;
+  activeController?.abort();
+  activeController = null;
+  setStreaming(false);
+  historyMessage.length = 0;
   hideTypingAll();
   messagesEl.replaceChildren();
   setEmpty(true);
-  updateSendState();
+  scrollToBottom(true);
   input.focus();
 }
 
@@ -159,6 +319,14 @@ function hideTypingAll() {
 form.addEventListener("submit", (event) => {
   event.preventDefault();
   send();
+});
+
+modeButtons.forEach((button) => {
+  button.addEventListener("click", () => {
+    if (streaming || button.dataset.mode === mode) return;
+    mode = button.dataset.mode;
+    updateModeState();
+  });
 });
 
 input.addEventListener("input", () => {
@@ -199,5 +367,6 @@ document.querySelectorAll(".suggestion").forEach((button) => {
 
 setEmpty(true);
 updateSendState();
+updateModeState();
 autoGrow();
 input.focus();

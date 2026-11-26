@@ -13,7 +13,13 @@
         <span class="brand-dot" aria-hidden="true"></span>
         <span class="brand-name">FastAPI Study Chat</span>
       </div>
-      <button id="clear-button" class="ghost-button" type="button">清空对话</button>
+      <div class="topbar-actions">
+        <div class="mode-switch" role="group" aria-label="响应模式">
+          <button class="mode-option" type="button" data-mode="stream" aria-pressed="true" title="逐字返回（SSE）">流式</button>
+          <button class="mode-option" type="button" data-mode="plain" aria-pressed="false" title="一次性返回">非流式</button>
+        </div>
+        <button id="clear-button" class="ghost-button" type="button">清空对话</button>
+      </div>
     </header>
 
     <main id="conversation" class="conversation" aria-live="polite" aria-label="对话内容">
@@ -43,6 +49,7 @@
     </footer>
   </div>
   <script src="{{ url_for('static', path='/vendor/axios.min.js') }}" defer></script>
+  <script src="{{ url_for('static', path='/sse.js') }}" defer></script>
   <script src="{{ url_for('static', path='/chat.js') }}" defer></script>
 </body>
 </html>

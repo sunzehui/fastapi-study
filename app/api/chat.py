@@ -1,8 +1,10 @@
-from fastapi import APIRouter
-from fastapi import HTTPException
+from fastapi import APIRouter, HTTPException
 from openai.types.chat import ChatCompletionMessageParam
+
+from fastapi.responses import StreamingResponse
+
 from pydantic import BaseModel
-from ..service.llm import chat_completion
+from ..service.llm import chat_completion, event_generator
 
 router = APIRouter(
     prefix="/api/chat",
@@ -37,6 +39,18 @@ def chat(body: ChatRequest):
     )
 
 
-@router.get("/stream")
-def stream():
-    return {"router": "stream"}
+@router.post("/stream")
+async def stream(body: ChatRequest):
+  historyMsg = [
+        *body.messages,
+        {"role": "user", "content": body.q},
+    ]
+  return StreamingResponse(
+    event_generator(historyMsg),
+      media_type="text/event-stream",
+      headers={
+        "Cache-Control": "no-cache",
+        "Connection": "keep-alive",
+        "X-Accel-Buffering": "no",  # 关键：禁用 Nginx 缓冲，防止“假卡顿”[reference:5][reference:6]
+    }
+  )

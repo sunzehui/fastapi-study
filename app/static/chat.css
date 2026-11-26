@@ -15,6 +15,8 @@
   --button-bg: #111827;
   --button-text: #ffffff;
   --focus: #2563eb;
+  --seg-active: #ffffff;
+  --seg-shadow: rgba(15, 23, 42, 0.12);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -29,6 +31,8 @@
     --button-bg: #ffffff;
     --button-text: #111827;
     --focus: #93c5fd;
+    --seg-active: #454545;
+    --seg-shadow: rgba(0, 0, 0, 0.4);
   }
 }
 
@@ -78,6 +82,43 @@ body {
   border-radius: 50%;
   background: linear-gradient(135deg, #10b981, #3b82f6);
   box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.15);
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mode-switch {
+  display: inline-flex;
+  padding: 2px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.mode-option {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.mode-option[aria-pressed="true"] {
+  background: var(--seg-active);
+  color: var(--text);
+  box-shadow: 0 1px 3px var(--seg-shadow);
+}
+
+.mode-option:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 
 .ghost-button {
@@ -303,6 +344,20 @@ body {
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+
+@media (max-width: 480px) {
+  .brand-name {
+    display: none;
+  }
+
+  .topbar {
+    padding: 0 14px;
+  }
+
+  .topbar-actions {
+    gap: 6px;
+  }
 }
 
 @media (max-width: 640px) {
