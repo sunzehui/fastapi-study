@@ -15,6 +15,7 @@ const sessionEmpty = document.getElementById("session-empty");
 const chatTitle = document.getElementById("chat-title");
 
 const store = window.ChatSessions.createClient(window.axios);
+const ledger = window.LedgerActions.createClient(window.axios);
 
 let sessionsCache = [];
 
@@ -86,6 +87,9 @@ function createMessage(role, text = "") {
   const wrap = document.createElement("div");
   wrap.className = `message ${role}`;
 
+  const body = document.createElement("div");
+  body.className = "message-body";
+
   if (role === "assistant") {
     const avatar = document.createElement("div");
     avatar.className = "avatar";
@@ -97,9 +101,61 @@ function createMessage(role, text = "") {
   bubble.className = "bubble";
   bubble.textContent = text;
 
-  wrap.append(bubble);
+  body.append(bubble);
+  wrap.append(body);
   messagesEl.append(wrap);
   return bubble;
+}
+
+function renderPendingCard(bubble, pending) {
+  const card = document.createElement("div");
+  card.className = "pending-card";
+
+  const summary = document.createElement("p");
+  summary.className = "pending-summary";
+  summary.textContent = pending.summary || "待确认的账目变更";
+
+  const actions = document.createElement("div");
+  actions.className = "pending-actions";
+
+  const confirm = document.createElement("button");
+  confirm.type = "button";
+  confirm.textContent = pending.action === "delete" ? "确认删除" : "确认记账";
+
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "secondary";
+  cancel.textContent = "取消";
+
+  const status = document.createElement("span");
+  status.className = "pending-status";
+  status.setAttribute("role", "status");
+
+  async function settle(verb, label) {
+    confirm.disabled = cancel.disabled = true;
+    status.textContent = "处理中…";
+    let result;
+    try {
+      result =
+        verb === "confirm"
+          ? await ledger.confirm(pending.pending_id)
+          : await ledger.cancel(pending.pending_id);
+    } catch (error) {
+      confirm.disabled = cancel.disabled = false;
+      status.textContent = `${label}失败：${error.message}`;
+      return;
+    }
+    card.classList.add("is-done");
+    status.textContent = result?.summary ? `${label}：${result.summary}` : label;
+    refreshSessions();
+  }
+
+  confirm.addEventListener("click", () => settle("confirm", "已确认"));
+  cancel.addEventListener("click", () => settle("cancel", "已取消"));
+
+  actions.append(confirm, cancel);
+  card.append(summary, actions, status);
+  bubble.parentElement.append(card);
 }
 
 function showTyping(bubble) {
@@ -356,6 +412,11 @@ async function streamReply(text, messages, bubble, token, hideTyping, controller
       failure = data.error;
       return;
     }
+    if (data.pending && typeof data.pending.pending_id === "string") {
+      hideTyping();
+      renderPendingCard(bubble, data.pending);
+      return;
+    }
     if (typeof data.content !== "string" || data.content === "") return;
     if (!reply) hideTyping();
     reply += data.content;
@@ -475,6 +536,7 @@ async function send() {
       if (token !== generation) return;
       const reply = typeof data.content === "string" ? data.content : JSON.stringify(data);
       bubble.textContent = reply;
+      for (const item of data.pending ?? []) renderPendingCard(bubble, item);
       scrollToBottom();
       recordMessage("assistant", reply);
     }

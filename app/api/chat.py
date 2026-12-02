@@ -8,8 +8,14 @@ from sqlmodel import Session
 
 from ..core.database import get_session, session_scope
 from ..model.chat import ChatSession
-from ..service.llm import chat_completion, event_generator
+from ..service.llm import MAX_TOOL_ROUNDS, chat_completion, event_generator
 from ..service.session import append_message
+from ..service.tools import (
+    TOOL_SPECS,
+    build_system_prompt,
+    execute_tool_round,
+    normalize_tool_calls,
+)
 
 router = APIRouter(
     prefix="/api/chat",
@@ -24,6 +30,14 @@ class ChatRequest(BaseModel):
     q: str
     messages: list[ChatCompletionMessageParam] = []
     session_id: str
+
+
+def build_messages(body: ChatRequest) -> list[ChatCompletionMessageParam]:
+    return [
+        {"role": "system", "content": build_system_prompt()},
+        *body.messages,
+        {"role": "user", "content": body.q},
+    ]
 
 
 @router.post("")
@@ -42,29 +56,42 @@ def chat(body: ChatRequest, db: Session = Depends(get_session)):
     if chat_session is None:
         raise HTTPException(status_code=404, detail="会话不存在")
 
-    messages = [
-        *body.messages,
-        {"role": "user", "content": body.q},
-    ]
+    messages = build_messages(body)
     append_message(db, chat_session, "user", body.q)
 
-    message = chat_completion(messages)
+    pending: list[dict] = []
+    rounds = 0
+    message = chat_completion(messages, TOOL_SPECS)
+    calls = normalize_tool_calls(message.tool_calls)
+    while calls and rounds < MAX_TOOL_ROUNDS:
+        appended, queued = execute_tool_round(calls, db, session_id=body.session_id, content=message.content)
+        pending.extend(queued)
+        rounds += 1
+        messages = [*messages, *appended]
+        message = chat_completion(messages, TOOL_SPECS)
+        calls = normalize_tool_calls(message.tool_calls)
+    if calls:
+        # 轮次用尽仍坚持调工具：去掉 tools 再问一次，逼出文字回答
+        message = chat_completion(messages)
 
-    append_message(db, chat_session, "assistant", message.content or "")
-    return message
+    reply = message.content or ""
+    append_message(db, chat_session, "assistant", reply)
+    return {"role": "assistant", "content": reply, "pending": pending}
 
 
 @router.post("/stream")
 async def stream(body: ChatRequest):
-  historyMsg = [
-        *body.messages,
-        {"role": "user", "content": body.q},
-    ]
+  historyMsg = build_messages(body)
   with session_scope() as db:
       chat_session = db.get(ChatSession, body.session_id)
       if chat_session is None:
           raise HTTPException(status_code=404, detail="会话不存在")
       append_message(db, chat_session, "user", body.q)
+
+  def run_tools(calls: list[dict], content: str | None):
+      # 生成器在端点返回后才运行，只能自己按需开短会话，别占着连接流式全程
+      with session_scope() as db:
+          return execute_tool_round(calls, db, session_id=body.session_id, content=content)
 
   def save_reply(text: str) -> None:
       with session_scope() as db:
@@ -74,7 +101,12 @@ async def stream(body: ChatRequest):
           append_message(db, chat_session, "assistant", text)
 
   return StreamingResponse(
-    event_generator(historyMsg, on_finish=save_reply),
+    event_generator(
+      historyMsg,
+      on_finish=save_reply,
+      tools=TOOL_SPECS,
+      run_tools=run_tools,
+    ),
       media_type="text/event-stream",
       headers={
         "Cache-Control": "no-cache",

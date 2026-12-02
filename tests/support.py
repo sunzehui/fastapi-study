@@ -3,6 +3,7 @@ from sqlmodel import Session, create_engine, select
 
 import app.core.database as database
 from app.model.chat import ChatMessage, ChatSession
+from app.model.ledger import LedgerEntry, LedgerPending
 
 test_engine = create_engine(
     "sqlite://",
@@ -18,6 +19,10 @@ def reset_db() -> None:
         for row in session.exec(select(ChatMessage)).all():
             session.delete(row)
         for row in session.exec(select(ChatSession)).all():
+            session.delete(row)
+        for row in session.exec(select(LedgerEntry)).all():
+            session.delete(row)
+        for row in session.exec(select(LedgerPending)).all():
             session.delete(row)
         session.commit()
 

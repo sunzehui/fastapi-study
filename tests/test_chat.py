@@ -1,36 +1,67 @@
 import json
 import unittest
+from datetime import date
 from types import SimpleNamespace
 from unittest import mock
 
 from fastapi.testclient import TestClient
 from openai.types.chat import ChatCompletionMessage
+from openai.types.chat.chat_completion_message_tool_call import (
+    ChatCompletionMessageToolCall,
+    Function,
+)
+from sqlmodel import Session, select
 
 from app.main import app
 from app.core.config import config
+from app.model.ledger import LedgerEntry, LedgerPending
 from app.service import llm
-from support import make_session, reset_db, stored_messages
+from app.service.tools import TOOL_SPECS
+from support import make_session, reset_db, stored_messages, test_engine
 
 client = TestClient(app)
 
 
-def chunk(text):
+def chunk(text=None, tool_calls=None):
     return SimpleNamespace(
-        choices=[SimpleNamespace(delta=SimpleNamespace(content=text))]
+        choices=[
+            SimpleNamespace(delta=SimpleNamespace(content=text, tool_calls=tool_calls))
+        ]
     )
 
 
+def tool_chunk(index, call_id=None, name=None, arguments=None):
+    fragment = SimpleNamespace(
+        index=index,
+        id=call_id,
+        type="function",
+        function=SimpleNamespace(name=name, arguments=arguments),
+    )
+    return chunk(tool_calls=[fragment])
+
+
+def tool_round(name, arguments, call_id="c1"):
+    """把 arguments 拆成两片，验证分片拼接是否正确"""
+    head, tail = json.dumps(arguments, ensure_ascii=False)[:8], json.dumps(arguments, ensure_ascii=False)[8:]
+    return [
+        tool_chunk(0, call_id=call_id, name=name, arguments=head),
+        tool_chunk(0, arguments=tail),
+    ]
+
+
 class FakeAsyncCompletions:
-    def __init__(self, chunks=None, error=None):
-        self.chunks = chunks or []
+    def __init__(self, chunks=None, error=None, rounds=None):
+        self.rounds = list(rounds) if rounds else [chunks or []]
         self.error = error
         self.kwargs = None
+        self.calls = []
 
     async def create(self, **kwargs):
         self.kwargs = kwargs
+        self.calls.append(kwargs)
         if self.error:
             raise self.error
-        chunks = self.chunks
+        chunks = self.rounds.pop(0) if len(self.rounds) > 1 else self.rounds[0]
 
         async def agen():
             for item in chunks:
@@ -47,18 +78,43 @@ class FakeAsyncClient:
 
 
 class FakeSyncCompletions:
-    def __init__(self, message=None):
+    def __init__(self, message=None, replies=None):
+        self.replies = list(replies) if replies else [message]
         self.message = message
         self.kwargs = None
+        self.calls = []
 
     def create(self, **kwargs):
         self.kwargs = kwargs
-        return SimpleNamespace(choices=[SimpleNamespace(message=self.message)])
+        self.calls.append(kwargs)
+        message = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
 
 
 class FakeSyncClient:
     def __init__(self, completions):
         self.chat = SimpleNamespace(completions=completions)
+
+
+def tool_call(call_id, name, arguments):
+    return ChatCompletionMessageToolCall(
+        id=call_id,
+        type="function",
+        function=Function(name=name, arguments=json.dumps(arguments, ensure_ascii=False)),
+    )
+
+
+def assistant_tools(*calls, content=None):
+    return ChatCompletionMessage(
+        role="assistant",
+        content=content,
+        refusal=None,
+        tool_calls=list(calls),
+    )
+
+
+def assistant_text(text):
+    return ChatCompletionMessage(role="assistant", content=text, refusal=None)
 
 
 def parse_sse(body: str):
@@ -122,10 +178,9 @@ class StreamEndpointTest(unittest.TestCase):
 
         self.assertEqual(completions.kwargs["model"], config.model)
         self.assertTrue(completions.kwargs["stream"])
-        self.assertEqual(
-            completions.kwargs["messages"],
-            [*history, {"role": "user", "content": "hi"}],
-        )
+        sent = completions.kwargs["messages"]
+        self.assertEqual([m["role"] for m in sent], ["system", "user", "assistant", "user"])
+        self.assertEqual(sent[-1], {"role": "user", "content": "hi"})
 
     def test_emits_error_event_when_upstream_fails(self):
         self.use_async(FakeAsyncCompletions(error=RuntimeError("boom")))
@@ -164,6 +219,104 @@ class StreamEndpointTest(unittest.TestCase):
         )
 
         self.assertEqual(stored_messages(), [(self.session_id, "user", "hi")])
+
+    def ledger_rows(self):
+        with Session(test_engine) as db:
+            return db.exec(select(LedgerEntry)).all()
+
+    def pending_rows(self):
+        with Session(test_engine) as db:
+            return db.exec(select(LedgerPending)).all()
+
+    def test_sends_tool_specs_and_system_prompt(self):
+        completions = FakeAsyncCompletions([chunk("好")])
+        self.use_async(completions)
+
+        client.post("/api/chat/stream", json={"q": "hi", "session_id": self.session_id})
+
+        first = completions.calls[0]
+        self.assertEqual(first["tools"], TOOL_SPECS)
+        self.assertEqual(first["tool_choice"], "auto")
+        self.assertEqual(first["messages"][0]["role"], "system")
+        self.assertIn(date.today().isoformat(), first["messages"][0]["content"])
+
+    def test_streams_tool_round_then_final_answer(self):
+        completions = FakeAsyncCompletions(
+            rounds=[
+                tool_round("ledger_list_entries", {}),
+                [chunk("你"), chunk("好")],
+            ]
+        )
+        self.use_async(completions)
+
+        resp = client.post(
+            "/api/chat/stream", json={"q": "我都记了啥", "session_id": self.session_id}
+        )
+
+        self.assertEqual(parse_sse(resp.text), [{"content": "你"}, {"content": "好"}, "[DONE]"])
+        second = completions.calls[1]["messages"]
+        self.assertEqual([m["role"] for m in second][-2:], ["assistant", "tool"])
+        self.assertEqual(second[-2]["tool_calls"][0]["function"]["name"], "ledger_list_entries")
+        self.assertEqual(second[-2]["tool_calls"][0]["function"]["arguments"], "{}")
+        self.assertEqual(second[-1]["tool_call_id"], "c1")
+        self.assertEqual(second[-1]["content"], "[]")
+
+    def test_write_tool_emits_pending_event_without_writing(self):
+        completions = FakeAsyncCompletions(
+            rounds=[
+                tool_round(
+                    "ledger_create_entry",
+                    {"product_name": "苹果", "quantity": 3, "unit_price": 5},
+                ),
+                [chunk("等你确认")],
+            ]
+        )
+        self.use_async(completions)
+
+        resp = client.post(
+            "/api/chat/stream", json={"q": "记一笔进货苹果", "session_id": self.session_id}
+        )
+
+        events = parse_sse(resp.text)
+        self.assertEqual(events[0]["pending"]["summary"], self.pending_rows()[0].summary)
+        self.assertEqual(events[1:], [{"content": "等你确认"}, "[DONE]"])
+        self.assertEqual(self.ledger_rows(), [])
+        self.assertEqual(len(self.pending_rows()), 1)
+
+    def test_persists_final_answer_after_tool_round(self):
+        completions = FakeAsyncCompletions(
+            rounds=[
+                tool_round("ledger_create_entry", {"product_name": "苹果", "amount": 15}),
+                [chunk("已生成")],
+            ]
+        )
+        self.use_async(completions)
+
+        client.post(
+            "/api/chat/stream", json={"q": "记一笔", "session_id": self.session_id}
+        )
+
+        self.assertEqual(
+            stored_messages(),
+            [
+                (self.session_id, "user", "记一笔"),
+                (self.session_id, "assistant", "已生成"),
+            ],
+        )
+
+    def test_tool_rounds_are_capped(self):
+        completions = FakeAsyncCompletions(
+            rounds=[tool_round("ledger_list_entries", {}, call_id=f"c{i}") for i in range(10)]
+        )
+        self.use_async(completions)
+
+        client.post(
+            "/api/chat/stream", json={"q": "我都记了啥", "session_id": self.session_id}
+        )
+
+        self.assertIn("tools", completions.calls[0])
+        self.assertLess(len(completions.calls), 8)
+        self.assertNotIn("tools", completions.calls[-1])
 
 
 class ChatEndpointTest(unittest.TestCase):
@@ -223,6 +376,92 @@ class ChatEndpointTest(unittest.TestCase):
         self.assertEqual(resp.status_code, 404)
         self.assertIsNone(completions.kwargs)
         self.assertEqual(stored_messages(), [])
+
+
+class LedgerToolChatTest(unittest.TestCase):
+    def setUp(self):
+        reset_db()
+        self.session_id = make_session()
+        self.db = Session(test_engine)
+        self.addCleanup(self.db.close)
+
+    def ask(self, replies, q="记一笔进货苹果15元"):
+        completions = FakeSyncCompletions(replies=replies)
+        with mock.patch.object(llm, "_client", FakeSyncClient(completions)):
+            resp = client.post("/api/chat", json={"q": q, "session_id": self.session_id})
+        return resp, completions
+
+    def test_sends_ledger_tool_specs(self):
+        _, completions = self.ask([assistant_text("好的")])
+
+        self.assertEqual(completions.calls[0]["tools"], TOOL_SPECS)
+        self.assertEqual(completions.calls[0]["tool_choice"], "auto")
+
+    def test_system_prompt_is_first_message(self):
+        _, completions = self.ask([assistant_text("好的")])
+
+        first = completions.calls[0]["messages"][0]
+        self.assertEqual(first["role"], "system")
+        self.assertIn(date.today().isoformat(), first["content"])
+
+    def test_feeds_tool_result_back_and_answers(self):
+        replies = [
+            assistant_tools(tool_call("c1", "ledger_list_entries", {})),
+            assistant_text("账上有一笔苹果"),
+        ]
+
+        resp, completions = self.ask(replies, q="我都记了些什么")
+
+        self.assertEqual(resp.json()["content"], "账上有一笔苹果")
+        second = completions.calls[1]["messages"]
+        self.assertEqual([m["role"] for m in second][-2:], ["assistant", "tool"])
+        self.assertEqual(second[-1]["tool_call_id"], "c1")
+        self.assertEqual(second[-2]["tool_calls"][0]["id"], "c1")
+
+    def test_write_tool_queues_pending_instead_of_writing(self):
+        replies = [
+            assistant_tools(
+                tool_call(
+                    "c1",
+                    "ledger_create_entry",
+                    {"product_name": "苹果", "quantity": 3, "unit_price": 5},
+                )
+            ),
+            assistant_text("已生成待确认记录，请在页面点确认"),
+        ]
+
+        resp, _ = self.ask(replies)
+
+        self.assertEqual(self.db.exec(select(LedgerEntry)).all(), [])
+        queued = self.db.exec(select(LedgerPending)).all()
+        self.assertEqual(len(queued), 1)
+        self.assertEqual(resp.json()["pending"][0]["summary"], queued[0].summary)
+
+    def test_persists_only_user_and_final_answer(self):
+        replies = [
+            assistant_tools(
+                tool_call("c1", "ledger_create_entry", {"product_name": "苹果", "amount": 15})
+            ),
+            assistant_text("已生成待确认记录"),
+        ]
+
+        self.ask(replies)
+
+        self.assertEqual(
+            stored_messages(),
+            [
+                (self.session_id, "user", "记一笔进货苹果15元"),
+                (self.session_id, "assistant", "已生成待确认记录"),
+            ],
+        )
+
+    def test_tool_rounds_are_capped(self):
+        replies = [assistant_tools(tool_call("c1", "ledger_list_entries", {}))] * 10
+
+        _, completions = self.ask(replies)
+
+        self.assertEqual(len(completions.calls), 7)
+        self.assertNotIn("tools", completions.calls[-1])
 
 
 if __name__ == "__main__":
