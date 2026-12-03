@@ -4,6 +4,7 @@ from sqlmodel import Session, create_engine, select
 import app.core.database as database
 from app.model.chat import ChatMessage, ChatSession
 from app.model.ledger import LedgerEntry, LedgerPending
+from app.model.llm_log import LlmCallLog, LlmToolCall
 
 test_engine = create_engine(
     "sqlite://",
@@ -16,6 +17,10 @@ database.init_db()
 
 def reset_db() -> None:
     with Session(test_engine) as session:
+        for row in session.exec(select(LlmToolCall)).all():
+            session.delete(row)
+        for row in session.exec(select(LlmCallLog)).all():
+            session.delete(row)
         for row in session.exec(select(ChatMessage)).all():
             session.delete(row)
         for row in session.exec(select(ChatSession)).all():

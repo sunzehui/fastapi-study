@@ -5,10 +5,13 @@ from fastapi.responses import StreamingResponse
 
 from pydantic import BaseModel
 from sqlmodel import Session
+from time import perf_counter
+from uuid import uuid4
 
 from ..core.database import get_session, session_scope
 from ..model.chat import ChatSession
 from ..service.llm import MAX_TOOL_ROUNDS, chat_completion, event_generator
+from ..service.llm_log import CallRecorder
 from ..service.session import append_message
 from ..service.tools import (
     TOOL_SPECS,
@@ -40,6 +43,45 @@ def build_messages(body: ChatRequest) -> list[ChatCompletionMessageParam]:
     ]
 
 
+def _elapsed_ms(started: float) -> int:
+    return int((perf_counter() - started) * 1000)
+
+
+def _logged_completion(
+    recorder: CallRecorder,
+    messages: list,
+    tools: list[dict] | None,
+    round_index: int,
+):
+    """执行一次上游请求并落日志，返回 (message, tool_calls, log_id)"""
+    started = perf_counter()
+    try:
+        response = chat_completion(messages, tools)
+    except Exception as exc:
+        recorder.record_response(
+            round=round_index,
+            messages=messages,
+            content=None,
+            tool_calls=[],
+            usage=None,
+            duration_ms=_elapsed_ms(started),
+            status="error",
+            error=str(exc),
+        )
+        raise
+    message = response.choices[0].message
+    calls = normalize_tool_calls(message.tool_calls)
+    log_id = recorder.record_response(
+        round=round_index,
+        messages=messages,
+        content=message.content,
+        tool_calls=calls,
+        usage=getattr(response, "usage", None),
+        duration_ms=_elapsed_ms(started),
+    )
+    return message, calls, log_id
+
+
 @router.post("")
 def chat(body: ChatRequest, db: Session = Depends(get_session)):
     # 参数验证
@@ -59,20 +101,26 @@ def chat(body: ChatRequest, db: Session = Depends(get_session)):
     messages = build_messages(body)
     append_message(db, chat_session, "user", body.q)
 
+    recorder = CallRecorder(
+        turn_id=uuid4().hex,
+        session_id=body.session_id,
+        endpoint="chat",
+        db=db,
+    )
     pending: list[dict] = []
     rounds = 0
-    message = chat_completion(messages, TOOL_SPECS)
-    calls = normalize_tool_calls(message.tool_calls)
+    message, calls, log_id = _logged_completion(recorder, messages, TOOL_SPECS, rounds)
     while calls and rounds < MAX_TOOL_ROUNDS:
-        appended, queued = execute_tool_round(calls, db, session_id=body.session_id, content=message.content)
+        appended, queued = execute_tool_round(
+            calls, db, session_id=body.session_id, content=message.content, log_id=log_id, recorder=recorder
+        )
         pending.extend(queued)
         rounds += 1
         messages = [*messages, *appended]
-        message = chat_completion(messages, TOOL_SPECS)
-        calls = normalize_tool_calls(message.tool_calls)
+        message, calls, log_id = _logged_completion(recorder, messages, TOOL_SPECS, rounds)
     if calls:
         # 轮次用尽仍坚持调工具：去掉 tools 再问一次，逼出文字回答
-        message = chat_completion(messages)
+        message, calls, log_id = _logged_completion(recorder, messages, None, rounds)
 
     reply = message.content or ""
     append_message(db, chat_session, "assistant", reply)
@@ -88,10 +136,18 @@ async def stream(body: ChatRequest):
           raise HTTPException(status_code=404, detail="会话不存在")
       append_message(db, chat_session, "user", body.q)
 
-  def run_tools(calls: list[dict], content: str | None):
+  recorder = CallRecorder(
+      turn_id=uuid4().hex,
+      session_id=body.session_id,
+      endpoint="stream",
+  )
+
+  def run_tools(calls: list[dict], content: str | None, log_id: int | None):
       # 生成器在端点返回后才运行，只能自己按需开短会话，别占着连接流式全程
       with session_scope() as db:
-          return execute_tool_round(calls, db, session_id=body.session_id, content=content)
+          return execute_tool_round(
+              calls, db, session_id=body.session_id, content=content, log_id=log_id, recorder=recorder
+          )
 
   def save_reply(text: str) -> None:
       with session_scope() as db:
@@ -106,6 +162,7 @@ async def stream(body: ChatRequest):
       on_finish=save_reply,
       tools=TOOL_SPECS,
       run_tools=run_tools,
+      recorder=recorder,
     ),
       media_type="text/event-stream",
       headers={

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LLM 调用日志 · Admin</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='/admin.css') }}">
+</head>
+<body>
+  <div class="admin">
+    <header class="admin-header">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <h1>LLM 调用日志</h1>
+      </div>
+      <a class="back-link" href="/">返回对话</a>
+    </header>
+
+    <form id="filters" class="filters" autocomplete="off">
+      <label>会话 id
+        <input id="filter-session" type="text" placeholder="精确匹配">
+      </label>
+      <label>模型
+        <input id="filter-model" type="text" placeholder="模糊匹配">
+      </label>
+      <label>状态
+        <select id="filter-status">
+          <option value="">全部</option>
+          <option value="success">success</option>
+          <option value="error">error</option>
+        </select>
+      </label>
+      <label>开始
+        <input id="filter-start" type="datetime-local">
+      </label>
+      <label>结束
+        <input id="filter-end" type="datetime-local">
+      </label>
+      <div class="filter-actions">
+        <button type="submit" class="primary">查询</button>
+        <button type="button" id="reset" class="secondary">重置</button>
+      </div>
+    </form>
+
+    <div class="summary">
+      <span id="total-label">共 0 条</span>
+      <div class="pager">
+        <button type="button" id="prev" class="secondary">上一页</button>
+        <span id="page-label">第 1 / 1 页</span>
+        <button type="button" id="next" class="secondary">下一页</button>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table class="logs">
+        <thead>
+          <tr>
+            <th>时间</th>
+            <th>会话</th>
+            <th>模式</th>
+            <th>轮次</th>
+            <th>模型</th>
+            <th>状态</th>
+            <th>耗时</th>
+            <th>token</th>
+            <th>工具</th>
+          </tr>
+        </thead>
+        <tbody id="logs-body"></tbody>
+      </table>
+      <p id="empty" class="empty" hidden>没有符合条件的调用记录</p>
+      <p id="error" class="error" role="alert" hidden></p>
+    </div>
+  </div>
+
+  <div id="overlay" class="overlay" hidden></div>
+  <aside id="drawer" class="drawer" hidden aria-label="调用详情">
+    <div class="drawer-head">
+      <h2 id="drawer-title">调用详情</h2>
+      <button type="button" id="drawer-close" class="icon-button" aria-label="关闭">×</button>
+    </div>
+    <div id="drawer-body" class="drawer-body"></div>
+  </aside>
+
+  <script src="{{ url_for('static', path='/vendor/axios.min.js') }}" defer></script>
+  <script src="{{ url_for('static', path='/admin.js') }}" defer></script>
+</body>
+</html>

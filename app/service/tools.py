@@ -1,6 +1,7 @@
 import json
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from time import perf_counter
 
 from sqlmodel import Session
 
@@ -363,16 +364,33 @@ def tool_round_messages(
 
 
 def execute_tool_round(
-    tool_calls: list[dict], db: Session, *, session_id: str, content: str | None = None
+    tool_calls: list[dict],
+    db: Session,
+    *,
+    session_id: str,
+    content: str | None = None,
+    log_id: int | None = None,
+    recorder=None,
 ) -> tuple[list[dict], list[dict]]:
     """执行一轮工具，返回 (回填给模型的消息, 待确认列表)"""
     results: list[tuple[str, str]] = []
     pending: list[dict] = []
     for call in tool_calls:
+        started = perf_counter()
         output = execute_tool(
             call["function"]["name"], call["function"]["arguments"], db, session_id=session_id
         )
+        duration_ms = int((perf_counter() - started) * 1000)
         parsed = json.loads(output)
+        if recorder is not None and log_id is not None:
+            status = "error" if isinstance(parsed, dict) and parsed.get("error") else "success"
+            recorder.record_tool_result(
+                log_id,
+                call["id"],
+                result=output,
+                status=status,
+                duration_ms=duration_ms,
+            )
         if isinstance(parsed, dict) and parsed.get("status") == "awaiting_confirmation":
             pending.append(parsed)
         results.append((call["id"], output))

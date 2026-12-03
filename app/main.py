@@ -5,7 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app.api import api, chat, ledger, session
+from app.api import admin, api, chat, ledger, session
 from app.core.database import init_db
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -22,6 +22,7 @@ app = FastAPI(lifespan=lifespan)
 app.include_router(chat.router)
 app.include_router(session.router)
 app.include_router(ledger.router)
+app.include_router(admin.router)
 app.include_router(api.router)
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 
@@ -31,3 +32,8 @@ templates = Jinja2Templates(directory=BASE_DIR / "templates")
 @app.get("/")
 def index(request: Request):
     return templates.TemplateResponse(request, "index.html")
+
+
+@app.get("/admin")
+def admin_page(request: Request):
+    return templates.TemplateResponse(request, "admin.html")
