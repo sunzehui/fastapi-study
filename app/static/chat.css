@@ -411,6 +411,119 @@ body {
   overflow-wrap: anywhere;
 }
 
+.bubble.md {
+  white-space: normal;
+}
+
+.bubble.md > :first-child {
+  margin-top: 0;
+}
+
+.bubble.md > :last-child {
+  margin-bottom: 0;
+}
+
+.bubble.md p,
+.bubble.md ul,
+.bubble.md ol,
+.bubble.md pre,
+.bubble.md table,
+.bubble.md blockquote {
+  margin: 0 0 10px;
+}
+
+.bubble.md h1,
+.bubble.md h2,
+.bubble.md h3 {
+  margin: 16px 0 8px;
+  line-height: 1.4;
+}
+
+.bubble.md h1 {
+  font-size: 1.35em;
+}
+
+.bubble.md h2 {
+  font-size: 1.2em;
+}
+
+.bubble.md h3 {
+  font-size: 1.08em;
+}
+
+.bubble.md ul,
+.bubble.md ol {
+  padding-left: 22px;
+}
+
+.bubble.md li + li {
+  margin-top: 4px;
+}
+
+.bubble.md a {
+  color: var(--focus);
+  text-decoration: underline;
+}
+
+.bubble.md code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.88em;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 1px 5px;
+}
+
+.bubble.md pre {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  overflow-x: auto;
+}
+
+.bubble.md pre code {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: 0.86em;
+}
+
+.bubble.md blockquote {
+  border-left: 3px solid var(--border);
+  padding-left: 12px;
+  color: var(--muted);
+}
+
+.bubble.md table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.bubble.md th,
+.bubble.md td {
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  text-align: left;
+}
+
+.bubble.md th {
+  background: var(--surface);
+}
+
+.bubble.md img {
+  max-width: 100%;
+  height: auto;
+}
+
+.bubble.md hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 14px 0;
+}
+
 .message.user .bubble {
   background: var(--user-bubble);
   padding: 10px 16px;
@@ -423,9 +536,15 @@ body {
 
 .message-body {
   display: flex;
+  flex: 1 1 0;
   flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
   min-width: 0;
+}
+
+.message.user .message-body {
+  align-items: flex-end;
 }
 
 .pending-card {

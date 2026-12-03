@@ -83,7 +83,17 @@ function autoGrow() {
   input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
 }
 
-function createMessage(role, text = "") {
+function setMarkdown(element, text) {
+  const html = window.Markdown?.render(text);
+  if (typeof html !== "string") {
+    element.textContent = text;
+    return;
+  }
+  element.classList.add("md");
+  element.innerHTML = html;
+}
+
+function createMessage(role, text = "", asMarkdown = false) {
   const wrap = document.createElement("div");
   wrap.className = `message ${role}`;
 
@@ -99,7 +109,8 @@ function createMessage(role, text = "") {
 
   const bubble = document.createElement("div");
   bubble.className = "bubble";
-  bubble.textContent = text;
+  if (asMarkdown) setMarkdown(bubble, text);
+  else bubble.textContent = text;
 
   body.append(bubble);
   wrap.append(body);
@@ -240,7 +251,7 @@ function renderMessages(messages) {
   for (const message of messages) {
     if (message.role !== "user" && message.role !== "assistant") continue;
     historyMessage.push({ role: message.role, content: message.content });
-    createMessage(message.role, message.content);
+    createMessage(message.role, message.content, message.role === "assistant");
   }
   setEmpty(messages.length === 0);
 }
@@ -470,6 +481,7 @@ async function streamReply(text, messages, bubble, token, hideTyping, controller
     node.textContent = "（模型没有返回内容）";
     return null;
   }
+  setMarkdown(bubble, reply);
   return reply;
 }
 
@@ -535,7 +547,8 @@ async function send() {
       );
       if (token !== generation) return;
       const reply = typeof data.content === "string" ? data.content : JSON.stringify(data);
-      bubble.textContent = reply;
+      if (typeof data.content === "string") setMarkdown(bubble, reply);
+      else bubble.textContent = reply;
       for (const item of data.pending ?? []) renderPendingCard(bubble, item);
       scrollToBottom();
       recordMessage("assistant", reply);
