@@ -259,6 +259,11 @@ table.logs tbody tr:last-child td {
   z-index: 20;
 }
 
+.overlay[hidden],
+.drawer[hidden] {
+  display: none;
+}
+
 .drawer {
   position: fixed;
   top: 0;
