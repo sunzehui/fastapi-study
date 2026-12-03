@@ -118,7 +118,7 @@ function createMessage(role, text = "", asMarkdown = false) {
   return bubble;
 }
 
-function renderPendingCard(bubble, pending) {
+function renderPendingCard(container, pending) {
   const card = document.createElement("div");
   card.className = "pending-card";
 
@@ -166,7 +166,56 @@ function renderPendingCard(bubble, pending) {
 
   actions.append(confirm, cancel);
   card.append(summary, actions, status);
-  bubble.parentElement.append(card);
+  container.append(card);
+}
+
+function renderToolCard(container, tool) {
+  const card = document.createElement("div");
+  card.className = "tool-card";
+
+  const head = document.createElement("button");
+  head.type = "button";
+  head.className = "tool-card-head";
+  head.setAttribute("aria-expanded", "false");
+
+  const name = document.createElement("span");
+  name.className = "tool-card-name";
+  name.textContent = window.ToolCalls?.label(tool.name) ?? String(tool.name ?? "");
+
+  const raw = document.createElement("code");
+  raw.className = "tool-card-raw";
+  raw.textContent = typeof tool.name === "string" ? tool.name : "";
+
+  const detail = document.createElement("div");
+  detail.className = "tool-card-detail";
+  detail.hidden = true;
+
+  function section(title, value) {
+    const box = document.createElement("div");
+    box.className = "tool-card-section";
+    const label = document.createElement("span");
+    label.className = "tool-card-label";
+    label.textContent = title;
+    const pre = document.createElement("pre");
+    pre.textContent = value;
+    box.append(label, pre);
+    return box;
+  }
+
+  const args = window.ToolCalls?.pretty(tool.arguments) ?? "";
+  const result = window.ToolCalls?.pretty(tool.result);
+  detail.append(section("参数", args || "（无）"));
+  if (typeof result === "string") detail.append(section("结果", result || "（空）"));
+
+  head.addEventListener("click", () => {
+    const open = head.getAttribute("aria-expanded") === "true";
+    head.setAttribute("aria-expanded", String(!open));
+    detail.hidden = open;
+  });
+
+  head.append(name, raw);
+  card.append(head, detail);
+  container.append(card);
 }
 
 function showTyping(bubble) {
@@ -403,16 +452,64 @@ function createTypewriter(node, alive) {
 }
 
 async function streamReply(text, messages, bubble, token, hideTyping, controller) {
-  const node = document.createElement("span");
-  bubble.append(node);
-
+  const holder = bubble.parentElement;
+  const segments = [];
+  let currentBubble = bubble;
+  let current = null;
   let reply = "";
   let failure = null;
+  let sawTools = false;
   let readOffset = 0;
-  const writer = createTypewriter(node, () => token === generation);
+  let typingVisible = true;
+
+  const alive = () => token === generation;
+
+  function hideTypingOnce() {
+    if (!typingVisible) return;
+    typingVisible = false;
+    hideTyping();
+  }
+
+  function ensureSegment() {
+    if (current) return current;
+    if (!currentBubble) {
+      currentBubble = document.createElement("div");
+      currentBubble.className = "bubble";
+      holder.append(currentBubble);
+    }
+    const node = document.createElement("span");
+    currentBubble.append(node);
+    current = {
+      bubble: currentBubble,
+      text: "",
+      writer: createTypewriter(node, alive),
+    };
+    segments.push(current);
+    return current;
+  }
+
+  // 收尾当前文字段；没有文字就丢掉（包括还没写入内容的空气泡），下一段文字另起气泡
+  function sealSegment() {
+    if (current?.text) {
+      current = null;
+      currentBubble = null;
+      return;
+    }
+    if (current) {
+      current.writer.cancel();
+      segments.pop();
+    }
+    currentBubble?.remove();
+    current = null;
+    currentBubble = null;
+  }
+
+  function cancelAll() {
+    for (const segment of segments) segment.writer.cancel();
+  }
 
   const parser = window.SseParser.createSseParser((payload) => {
-    if (token !== generation || payload === "[DONE]") return;
+    if (!alive() || payload === "[DONE]") return;
     let data;
     try {
       data = JSON.parse(payload);
@@ -423,15 +520,25 @@ async function streamReply(text, messages, bubble, token, hideTyping, controller
       failure = data.error;
       return;
     }
+    if (Array.isArray(data.tools) && data.tools.length) {
+      hideTypingOnce();
+      sealSegment();
+      for (const tool of data.tools) renderToolCard(holder, tool);
+      sawTools = true;
+      return;
+    }
     if (data.pending && typeof data.pending.pending_id === "string") {
-      hideTyping();
-      renderPendingCard(bubble, data.pending);
+      hideTypingOnce();
+      sealSegment();
+      renderPendingCard(holder, data.pending);
       return;
     }
     if (typeof data.content !== "string" || data.content === "") return;
-    if (!reply) hideTyping();
+    hideTypingOnce();
+    const segment = ensureSegment();
     reply += data.content;
-    writer.push(data.content);
+    segment.text += data.content;
+    segment.writer.push(data.content);
   });
 
   try {
@@ -448,8 +555,8 @@ async function streamReply(text, messages, bubble, token, hideTyping, controller
         },
       }
     );
-    if (token !== generation) {
-      writer.cancel();
+    if (!alive()) {
+      cancelAll();
       return null;
     }
     if (typeof response.data === "string" && response.data.length > readOffset) {
@@ -457,31 +564,41 @@ async function streamReply(text, messages, bubble, token, hideTyping, controller
       readOffset = response.data.length;
     }
   } catch (error) {
-    if (token !== generation || axios.isCancel?.(error)) {
-      writer.cancel();
+    if (!alive() || axios.isCancel?.(error)) {
+      cancelAll();
       return null;
     }
     failure = failure ?? errorMessage(error);
   }
 
-  if (token !== generation) {
-    writer.cancel();
+  if (!alive()) {
+    cancelAll();
     return null;
   }
 
-  hideTyping();
-  await writer.finish();
-  if (token !== generation) return null;
+  hideTypingOnce();
+  for (const segment of segments) await segment.writer.finish();
+  if (!alive()) return null;
 
   if (failure) {
-    node.textContent = reply ? `${reply}\n\n[中断：${failure}]` : `请求失败：${failure}`;
+    for (const segment of segments) setMarkdown(segment.bubble, segment.text);
+    const note = document.createElement("p");
+    note.className = "message-error";
+    note.textContent = reply ? `[中断：${failure}]` : `请求失败：${failure}`;
+    holder.append(note);
     return null;
   }
   if (!reply) {
-    node.textContent = "（模型没有返回内容）";
+    sealSegment();
+    if (!sawTools) {
+      const placeholder = document.createElement("div");
+      placeholder.className = "bubble";
+      placeholder.textContent = "（模型没有返回内容）";
+      holder.append(placeholder);
+    }
     return null;
   }
-  setMarkdown(bubble, reply);
+  for (const segment of segments) setMarkdown(segment.bubble, segment.text);
   return reply;
 }
 
@@ -549,7 +666,7 @@ async function send() {
       const reply = typeof data.content === "string" ? data.content : JSON.stringify(data);
       if (typeof data.content === "string") setMarkdown(bubble, reply);
       else bubble.textContent = reply;
-      for (const item of data.pending ?? []) renderPendingCard(bubble, item);
+      for (const item of data.pending ?? []) renderPendingCard(bubble.parentElement, item);
       scrollToBottom();
       recordMessage("assistant", reply);
     }

@@ -127,6 +127,24 @@ async def event_generator(
             if not calls or run_tools is None or rounds >= MAX_TOOL_ROUNDS:
                 break
             appended, pending = run_tools(calls, "".join(parts) or None, log_id)
+            results = {
+                item.get("tool_call_id"): item.get("content")
+                for item in appended
+                if item.get("role") == "tool"
+            }
+            yield _event(
+                {
+                    "tools": [
+                        {
+                            "id": call["id"],
+                            "name": call["function"]["name"],
+                            "arguments": call["function"]["arguments"],
+                            "result": results.get(call["id"]),
+                        }
+                        for call in calls
+                    ]
+                }
+            )
             for item in pending:
                 yield _event({"pending": item})
             history = [*history, *appended]

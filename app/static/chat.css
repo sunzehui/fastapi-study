@@ -607,6 +607,93 @@ body {
   color: var(--muted);
 }
 
+.tool-card {
+  max-width: min(85%, 520px);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.tool-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tool-card-head:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.tool-card-head::after {
+  content: "展开";
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.tool-card-head[aria-expanded="true"]::after {
+  content: "收起";
+}
+
+.tool-card-name {
+  font-weight: 600;
+}
+
+.tool-card-raw {
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.tool-card-detail {
+  border-top: 1px solid var(--border);
+  padding: 8px 12px 10px;
+}
+
+.tool-card-section + .tool-card-section {
+  margin-top: 8px;
+}
+
+.tool-card-label {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.tool-card-detail pre {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.message-error {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .typing {
   display: inline-flex;
   gap: 4px;

@@ -253,13 +253,54 @@ class StreamEndpointTest(unittest.TestCase):
             "/api/chat/stream", json={"q": "我都记了啥", "session_id": self.session_id}
         )
 
-        self.assertEqual(parse_sse(resp.text), [{"content": "你"}, {"content": "好"}, "[DONE]"])
+        events = parse_sse(resp.text)
+        self.assertEqual(
+            events[0]["tools"],
+            [
+                {
+                    "id": "c1",
+                    "name": "ledger_list_entries",
+                    "arguments": "{}",
+                    "result": "[]",
+                }
+            ],
+        )
+        self.assertEqual(events[1:], [{"content": "你"}, {"content": "好"}, "[DONE]"])
         second = completions.calls[1]["messages"]
         self.assertEqual([m["role"] for m in second][-2:], ["assistant", "tool"])
         self.assertEqual(second[-2]["tool_calls"][0]["function"]["name"], "ledger_list_entries")
         self.assertEqual(second[-2]["tool_calls"][0]["function"]["arguments"], "{}")
         self.assertEqual(second[-1]["tool_call_id"], "c1")
         self.assertEqual(second[-1]["content"], "[]")
+
+    def test_emits_tool_call_event_with_result(self):
+        completions = FakeAsyncCompletions(
+            rounds=[
+                tool_round("ledger_list_entries", {"product_name": "苹果"}),
+                [chunk("没找到")],
+            ]
+        )
+        self.use_async(completions)
+
+        resp = client.post(
+            "/api/chat/stream", json={"q": "苹果记了啥", "session_id": self.session_id}
+        )
+
+        events = parse_sse(resp.text)
+        self.assertEqual(
+            events[0],
+            {
+                "tools": [
+                    {
+                        "id": "c1",
+                        "name": "ledger_list_entries",
+                        "arguments": json.dumps({"product_name": "苹果"}, ensure_ascii=False),
+                        "result": "[]",
+                    }
+                ]
+            },
+        )
+        self.assertEqual(events[1:], [{"content": "没找到"}, "[DONE]"])
 
     def test_write_tool_emits_pending_event_without_writing(self):
         completions = FakeAsyncCompletions(
@@ -278,8 +319,9 @@ class StreamEndpointTest(unittest.TestCase):
         )
 
         events = parse_sse(resp.text)
-        self.assertEqual(events[0]["pending"]["summary"], self.pending_rows()[0].summary)
-        self.assertEqual(events[1:], [{"content": "等你确认"}, "[DONE]"])
+        self.assertEqual(events[0]["tools"][0]["name"], "ledger_create_entry")
+        self.assertEqual(events[1]["pending"]["summary"], self.pending_rows()[0].summary)
+        self.assertEqual(events[2:], [{"content": "等你确认"}, "[DONE]"])
         self.assertEqual(self.ledger_rows(), [])
         self.assertEqual(len(self.pending_rows()), 1)
 
