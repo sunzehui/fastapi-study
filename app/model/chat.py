@@ -14,6 +14,7 @@ class ChatSession(SQLModel, table=True):
 
     id: str = Field(default_factory=lambda: uuid4().hex, primary_key=True, max_length=32)
     title: str = Field(default="新对话")
+    agent: str = Field(default="ledger", index=True, max_length=32)
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 

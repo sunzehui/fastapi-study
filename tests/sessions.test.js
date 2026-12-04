@@ -13,16 +13,18 @@ function fakeStorage(seed = {}) {
 
 function fakeHttp(handlers = {}) {
   const calls = [];
-  async function call(method, url) {
-    calls.push({ method, url });
+  async function call(method, url, body) {
+    const entry = { method, url };
+    if (body !== undefined) entry.body = body;
+    calls.push(entry);
     const handler = handlers[`${method} ${url}`];
     if (!handler) throw new Error(`unexpected ${method} ${url}`);
-    return { data: handler() };
+    return { data: handler(body) };
   }
   return {
     calls,
     get: (url) => call("GET", url),
-    post: (url) => call("POST", url),
+    post: (url, body) => call("POST", url, body),
     delete: (url) => call("DELETE", url),
   };
 }
@@ -42,7 +44,23 @@ test("create 请求创建接口", async () => {
   const client = createClient(http, fakeStorage());
 
   assert.deepStrictEqual(await client.create(), created);
-  assert.deepStrictEqual(http.calls, [{ method: "POST", url: "/api/sessions" }]);
+  assert.deepStrictEqual(http.calls, [
+    { method: "POST", url: "/api/sessions", body: {} },
+  ]);
+});
+
+test("create 带 agent 时发送 agent 字段", async () => {
+  const http = fakeHttp({
+    "POST /api/sessions": (body) => ({ id: "s1", agent: body.agent }),
+  });
+  const client = createClient(http, fakeStorage());
+
+  const created = await client.create("general");
+
+  assert.deepStrictEqual(created, { id: "s1", agent: "general" });
+  assert.deepStrictEqual(http.calls, [
+    { method: "POST", url: "/api/sessions", body: { agent: "general" } },
+  ]);
 });
 
 test("get 对 id 做 URL 编码", async () => {

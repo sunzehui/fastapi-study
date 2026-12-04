@@ -1,6 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 from sqlmodel import Session, select
 
+from ..agents.registry import DEFAULT_AGENT, get_agent
 from ..core.database import get_session
 from ..model.chat import ChatMessage, ChatSession
 from ..schema.session import SessionDetail, SessionPublic
@@ -12,10 +14,23 @@ router = APIRouter(
 )
 
 
+class SessionCreate(BaseModel):
+    agent: str = DEFAULT_AGENT
+
+
+def _agent_label(name: str) -> str:
+    try:
+        return get_agent(name).label
+    except ValueError:
+        return name
+
+
 def to_public(chat_session: ChatSession) -> dict:
     return {
         "id": chat_session.id,
         "title": chat_session.title,
+        "agent": chat_session.agent,
+        "agent_label": _agent_label(chat_session.agent),
         "created_at": chat_session.created_at,
         "updated_at": chat_session.updated_at,
     }
@@ -30,8 +45,12 @@ def list_sessions(db: Session = Depends(get_session)):
 
 
 @router.post("", response_model=SessionPublic, status_code=201)
-def create_session(db: Session = Depends(get_session)):
-    chat_session = ChatSession()
+def create_session(body: SessionCreate = SessionCreate(), db: Session = Depends(get_session)):
+    try:
+        get_agent(body.agent)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    chat_session = ChatSession(agent=body.agent)
     db.add(chat_session)
     db.commit()
     db.refresh(chat_session)

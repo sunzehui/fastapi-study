@@ -6,8 +6,8 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from app.main import app
-from app.model.ledger import LedgerEntry, LedgerPending, create_entry
-from app.service.tools import execute_tool
+from app.ledger.model import LedgerEntry, LedgerPending, create_entry
+from app.ledger.tools import execute_tool
 from support import make_session, reset_db, stored_messages, test_engine
 
 client = TestClient(app)

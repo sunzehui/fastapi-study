@@ -8,17 +8,13 @@ from sqlmodel import Session
 from time import perf_counter
 from uuid import uuid4
 
+from ..agents.registry import get_agent
 from ..core.database import get_session, session_scope
 from ..model.chat import ChatSession
 from ..service.llm import MAX_TOOL_ROUNDS, chat_completion, event_generator
 from ..service.llm_log import CallRecorder
 from ..service.session import append_message
-from ..service.tools import (
-    TOOL_SPECS,
-    build_system_prompt,
-    execute_tool_round,
-    normalize_tool_calls,
-)
+from ..service.tools import normalize_tool_calls
 
 router = APIRouter(
     prefix="/api/chat",
@@ -35,12 +31,19 @@ class ChatRequest(BaseModel):
     session_id: str
 
 
-def build_messages(body: ChatRequest) -> list[ChatCompletionMessageParam]:
+def build_messages(body: ChatRequest, agent) -> list[ChatCompletionMessageParam]:
     return [
-        {"role": "system", "content": build_system_prompt()},
+        {"role": "system", "content": agent.system_prompt()},
         *body.messages,
         {"role": "user", "content": body.q},
     ]
+
+
+def _agent_for(chat_session: ChatSession):
+    try:
+        return get_agent(chat_session.agent)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
 
 
 def _elapsed_ms(started: float) -> int:
@@ -97,8 +100,9 @@ def chat(body: ChatRequest, db: Session = Depends(get_session)):
     chat_session = db.get(ChatSession, body.session_id)
     if chat_session is None:
         raise HTTPException(status_code=404, detail="会话不存在")
+    agent = _agent_for(chat_session)
 
-    messages = build_messages(body)
+    messages = build_messages(body, agent)
     append_message(db, chat_session, "user", body.q)
 
     recorder = CallRecorder(
@@ -109,15 +113,16 @@ def chat(body: ChatRequest, db: Session = Depends(get_session)):
     )
     pending: list[dict] = []
     rounds = 0
-    message, calls, log_id = _logged_completion(recorder, messages, TOOL_SPECS, rounds)
+    tools = agent.tool_specs()
+    message, calls, log_id = _logged_completion(recorder, messages, tools, rounds)
     while calls and rounds < MAX_TOOL_ROUNDS:
-        appended, queued = execute_tool_round(
+        appended, queued = agent.run_tools(
             calls, db, session_id=body.session_id, content=message.content, log_id=log_id, recorder=recorder
         )
         pending.extend(queued)
         rounds += 1
         messages = [*messages, *appended]
-        message, calls, log_id = _logged_completion(recorder, messages, TOOL_SPECS, rounds)
+        message, calls, log_id = _logged_completion(recorder, messages, tools, rounds)
     if calls:
         # 轮次用尽仍坚持调工具：去掉 tools 再问一次，逼出文字回答
         message, calls, log_id = _logged_completion(recorder, messages, None, rounds)
@@ -129,12 +134,13 @@ def chat(body: ChatRequest, db: Session = Depends(get_session)):
 
 @router.post("/stream")
 async def stream(body: ChatRequest):
-  historyMsg = build_messages(body)
   with session_scope() as db:
       chat_session = db.get(ChatSession, body.session_id)
       if chat_session is None:
           raise HTTPException(status_code=404, detail="会话不存在")
+      agent = _agent_for(chat_session)
       append_message(db, chat_session, "user", body.q)
+  historyMsg = build_messages(body, agent)
 
   recorder = CallRecorder(
       turn_id=uuid4().hex,
@@ -145,7 +151,7 @@ async def stream(body: ChatRequest):
   def run_tools(calls: list[dict], content: str | None, log_id: int | None):
       # 生成器在端点返回后才运行，只能自己按需开短会话，别占着连接流式全程
       with session_scope() as db:
-          return execute_tool_round(
+          return agent.run_tools(
               calls, db, session_id=body.session_id, content=content, log_id=log_id, recorder=recorder
           )
 
@@ -160,7 +166,7 @@ async def stream(body: ChatRequest):
     event_generator(
       historyMsg,
       on_finish=save_reply,
-      tools=TOOL_SPECS,
+      tools=agent.tool_specs(),
       run_tools=run_tools,
       recorder=recorder,
     ),

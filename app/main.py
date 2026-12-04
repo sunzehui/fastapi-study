@@ -5,8 +5,10 @@ from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app.api import admin, api, chat, ledger, session
+from app.api import admin, api, chat, session
+from app.agents import api as agents_api
 from app.core.database import init_db
+from app.ledger import api as ledger
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -23,6 +25,7 @@ app.include_router(chat.router)
 app.include_router(session.router)
 app.include_router(ledger.router)
 app.include_router(admin.router)
+app.include_router(agents_api.router)
 app.include_router(api.router)
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 

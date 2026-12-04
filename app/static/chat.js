@@ -13,6 +13,7 @@ const newChatButton = document.getElementById("new-chat");
 const sessionListEl = document.getElementById("session-list");
 const sessionEmpty = document.getElementById("session-empty");
 const chatTitle = document.getElementById("chat-title");
+const agentSelect = document.getElementById("agent-select");
 
 const store = window.ChatSessions.createClient(window.axios);
 const ledger = window.LedgerActions.createClient(window.axios);
@@ -27,7 +28,10 @@ async function refreshSessions() {
   }
   renderSessionList(sessionsCache);
   const active = sessionsCache.find((item) => item.id === activeSessionId);
-  if (active) chatTitle.textContent = active.title;
+  if (active) {
+    chatTitle.textContent = active.title;
+    syncAgentControl(active.agent);
+  }
   return sessionsCache;
 }
 
@@ -39,6 +43,58 @@ let generation = 0;
 let activeController = null;
 let activeSessionId = null;
 const historyMessage = [];
+
+const AGENT_STORAGE_KEY = "fastapi-chat.agent.v1";
+let agents = [];
+let selectedAgent = readStoredAgent();
+
+function readStoredAgent() {
+  try {
+    return localStorage.getItem(AGENT_STORAGE_KEY) || "ledger";
+  } catch {
+    return "ledger";
+  }
+}
+
+function rememberAgent(name) {
+  selectedAgent = name;
+  try {
+    localStorage.setItem(AGENT_STORAGE_KEY, name);
+  } catch {
+    // 存储不可用时只保留在当前页面
+  }
+}
+
+function syncAgentControl(lockedAgent = null) {
+  if (lockedAgent) {
+    agentSelect.value = lockedAgent;
+    agentSelect.disabled = true;
+    return;
+  }
+  agentSelect.disabled = false;
+  if (selectedAgent) agentSelect.value = selectedAgent;
+}
+
+async function loadAgents() {
+  try {
+    const { data } = await axios.get("/api/agents");
+    agents = Array.isArray(data) ? data : [];
+  } catch {
+    agents = [];
+  }
+  agentSelect.replaceChildren();
+  for (const agent of agents) {
+    const option = document.createElement("option");
+    option.value = agent.name;
+    option.textContent = agent.label;
+    option.title = agent.description || "";
+    agentSelect.append(option);
+  }
+  if (agents.length && !agents.some((agent) => agent.name === selectedAgent)) {
+    selectedAgent = agents[0].name;
+  }
+  syncAgentControl();
+}
 
 function nearBottom() {
   return (
@@ -316,6 +372,7 @@ async function openSession(id) {
     store.setActiveId(session.id);
     renderMessages(session.messages);
     chatTitle.textContent = session.title;
+    syncAgentControl(session.agent);
     scrollToBottom(true);
     closeSidebar();
     input.focus();
@@ -335,6 +392,7 @@ function startDraft() {
   messagesEl.replaceChildren();
   setEmpty(true);
   chatTitle.textContent = "新对话";
+  syncAgentControl();
   renderSessionList(sessionsCache);
   scrollToBottom(true);
   input.focus();
@@ -617,9 +675,10 @@ async function send() {
 
   if (!activeSessionId) {
     try {
-      const session = await store.create();
+      const session = await store.create(selectedAgent);
       activeSessionId = session.id;
       store.setActiveId(session.id);
+      syncAgentControl(session.agent);
       sessionsCache = [session, ...sessionsCache];
       renderSessionList(sessionsCache);
     } catch {
@@ -688,6 +747,7 @@ async function send() {
 }
 
 async function boot() {
+  await loadAgents();
   const sessions = await refreshSessions();
   const lastId = store.getActiveId();
   const target = sessions.find((item) => item.id === lastId) ?? sessions[0];
@@ -701,6 +761,7 @@ async function boot() {
     store.setActiveId(session.id);
     renderMessages(session.messages);
     chatTitle.textContent = session.title;
+    syncAgentControl(session.agent);
     scrollToBottom(true);
   } catch {
     startDraft();
@@ -718,6 +779,11 @@ modeButtons.forEach((button) => {
     mode = button.dataset.mode;
     updateModeState();
   });
+});
+
+agentSelect.addEventListener("change", () => {
+  if (agentSelect.disabled) return;
+  rememberAgent(agentSelect.value);
 });
 
 input.addEventListener("input", () => {

@@ -6,6 +6,8 @@ from pydantic import BaseModel
 class SessionPublic(BaseModel):
     id: str
     title: str
+    agent: str
+    agent_label: str
     created_at: datetime
     updated_at: datetime
 

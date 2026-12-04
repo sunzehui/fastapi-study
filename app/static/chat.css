@@ -290,6 +290,22 @@ body {
   gap: 8px;
 }
 
+.agent-select {
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+
+.agent-select:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
 .mode-switch {
   display: inline-flex;
   padding: 2px;

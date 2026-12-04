@@ -6,7 +6,7 @@ from uuid import uuid4
 from sqlalchemy import Numeric, Text
 from sqlmodel import Field, Session, SQLModel, select
 
-from .chat import utcnow
+from ..model.chat import utcnow
 
 MONEY = Numeric(18, 2)
 QUANTITY = Numeric(18, 3)

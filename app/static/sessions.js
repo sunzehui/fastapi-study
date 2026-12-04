@@ -23,8 +23,9 @@
       return data;
     }
 
-    async function create() {
-      const { data } = await http.post("/api/sessions");
+    async function create(agent) {
+      const body = agent ? { agent } : {};
+      const { data } = await http.post("/api/sessions", body);
       return data;
     }
 

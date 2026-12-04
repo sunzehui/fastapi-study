@@ -19,8 +19,12 @@ class SessionsApiTest(unittest.TestCase):
         resp = client.post("/api/sessions")
         self.assertEqual(resp.status_code, 201)
         data = resp.json()
-        self.assertEqual(set(data), {"id", "title", "created_at", "updated_at"})
+        self.assertEqual(
+            set(data), {"id", "title", "agent", "agent_label", "created_at", "updated_at"}
+        )
         self.assertEqual(data["title"], "新对话")
+        self.assertEqual(data["agent"], "ledger")
+        self.assertEqual(data["agent_label"], "账本助手")
 
     def test_list_orders_by_updated_at_desc(self):
         first = make_session()

@@ -9,7 +9,8 @@ engine = create_engine(config.database_url, pool_pre_ping=True)
 
 
 def init_db() -> None:
-    from app.model import chat, ledger, llm_log  # noqa: F401  建表前需要先导入模型注册元数据
+    from app.model import chat, llm_log  # noqa: F401  建表前需要先导入模型注册元数据
+    from app.ledger import model as ledger  # noqa: F401
 
     SQLModel.metadata.create_all(engine)
 
