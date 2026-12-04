@@ -90,7 +90,14 @@ async def event_generator(
     run_tools: Callable[[list[dict], str | None, int | None], tuple[list[dict], list[dict]]] | None = None,
     recorder=None,
 ) -> AsyncGenerator[str, None]:
-    """将上游 SSE 流包装为统一的 {"content": ...} 事件，需要确认的写操作额外产出 {"pending": ...}"""
+    """把上游流式响应包装成 SSE 事件流。
+
+    事件依次可能为：{"content": 增量文本}、{"tools": 本轮工具调用及结果}、
+    {"pending": 待确认的写操作}、{"error": 错误信息}，最后固定以 [DONE] 结束。
+    内部循环执行「请求 -> 执行工具 -> 带着结果再请求」，最多 MAX_TOOL_ROUNDS 轮；
+    成功结束才调用 on_finish 落库最终回答，recorder 用于记录每轮调用日志。
+    """
+    # 拷贝一份，后续每轮往里追加 assistant/tool 消息，不改动调用方的列表
     history = list(messages)
     parts: list[str] = []
     rounds = 0
@@ -99,10 +106,12 @@ async def event_generator(
         while True:
             options = dict(_CHAT_OPTIONS)
             options["stream_options"] = {"include_usage": True}
+            # 轮次用尽后不再下发 tools，逼模型直接给文字回答
             if tools and rounds < MAX_TOOL_ROUNDS:
                 options["tools"] = tools
                 options["tool_choice"] = "auto"
             calls: list[dict] = []
+            # 每轮单独收集文本；on_finish 落库的是最后一轮（即最终回答）
             parts = []
             usage = None
             round_started = perf_counter()
@@ -116,6 +125,7 @@ async def event_generator(
                     usage = payload
             log_id = None
             if recorder is not None:
+                # 返回的 log_id 会传给工具执行，让同一次调用的工具日志挂到这条记录下
                 log_id = recorder.record_response(
                     round=rounds,
                     messages=history,
@@ -124,14 +134,19 @@ async def event_generator(
                     usage=usage,
                     duration_ms=_elapsed_ms(round_started),
                 )
+            # 没有工具调用、没提供执行函数或轮次用尽时，流就到此为止
             if not calls or run_tools is None or rounds >= MAX_TOOL_ROUNDS:
                 break
+            # appended：要追加进 history 的 assistant(tool_calls) 与 tool 结果消息
+            # pending：需前端确认后才会执行的写操作
             appended, pending = run_tools(calls, "".join(parts) or None, log_id)
+            # 按 tool_call_id 把结果对应回每个调用，供前端逐个展示
             results = {
                 item.get("tool_call_id"): item.get("content")
                 for item in appended
                 if item.get("role") == "tool"
             }
+            # 把本轮所有工具调用的入参和结果一次性推给前端
             yield _event(
                 {
                     "tools": [
@@ -145,12 +160,14 @@ async def event_generator(
                     ]
                 }
             )
+            # 每个待确认的写操作单独推一帧，前端逐个弹确认
             for item in pending:
                 yield _event({"pending": item})
             history = [*history, *appended]
             rounds += 1
     except Exception as exc:
         if recorder is not None:
+            # 流中出错也记一条 error 日志，便于事后排查上游或解析问题
             recorder.record_response(
                 round=rounds,
                 messages=history,
@@ -167,4 +184,5 @@ async def event_generator(
         if on_finish and parts:
             on_finish("".join(parts))
 
+    # SSE 结束标记，前端收到后停止等待
     yield "data: [DONE]\n\n"
