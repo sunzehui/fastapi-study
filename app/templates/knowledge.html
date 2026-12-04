@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>知识库 · FastAPI Study</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='/knowledge.css') }}">
+</head>
+<body>
+  <div class="kb">
+    <header class="kb-header">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <h1>知识库</h1>
+        <span class="badge">演示模式</span>
+      </div>
+      <nav class="kb-nav" aria-label="页面导航">
+        <a href="/">对话</a>
+        <a href="/admin">调用日志</a>
+      </nav>
+    </header>
+
+    <p class="demo-note">
+      演示页面：不会真正解析文件、调用 embedding 或写入 Qdrant，进度与结果为模拟数据。
+    </p>
+
+    <section class="panel" aria-labelledby="upload-title">
+      <h2 id="upload-title">1 · 选择文档</h2>
+      <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-describedby="drop-hint">
+        <input id="file-input" type="file" accept=".pdf,.docx,.txt,.md,.markdown" multiple hidden>
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"
+                stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <p class="drop-title">拖拽文件到这里，或点击选择</p>
+        <p id="drop-hint" class="drop-hint">支持 PDF、Word、TXT、Markdown，可多选</p>
+      </div>
+      <p id="file-error" class="field-error" role="alert" hidden></p>
+    </section>
+
+    <section class="panel" aria-labelledby="params-title">
+      <h2 id="params-title">2 · 切分参数</h2>
+      <div class="params">
+        <label for="chunk-size">Chunk Size
+          <input id="chunk-size" type="number" min="1" step="1" value="800" inputmode="numeric">
+        </label>
+        <label for="chunk-overlap">Chunk Overlap
+          <input id="chunk-overlap" type="number" min="0" step="1" value="100" inputmode="numeric">
+        </label>
+      </div>
+      <p id="param-error" class="field-error" role="alert" hidden></p>
+      <p class="param-hint">块数按 文件字节 ÷ (Chunk Size − Overlap) 估算，仅供参考。</p>
+    </section>
+
+    <section class="panel" aria-labelledby="queue-title">
+      <div class="queue-head">
+        <h2 id="queue-title">3 · 待入库文件</h2>
+        <button id="clear" class="ghost" type="button" hidden>清空</button>
+      </div>
+      <p id="queue-empty" class="empty">还没有选择文件</p>
+      <ul id="queue" class="queue" aria-live="polite"></ul>
+    </section>
+
+    <section class="panel run" aria-labelledby="run-title">
+      <h2 id="run-title" class="sr-only">执行入库</h2>
+      <button id="run" class="primary" type="button" disabled>开始入库</button>
+      <dl id="summary" class="summary" hidden>
+        <div><dt>文档</dt><dd id="stat-files">0</dd></div>
+        <div><dt>块数</dt><dd id="stat-chunks">0</dd></div>
+        <div><dt>向量维度</dt><dd>512</dd></div>
+        <div><dt>集合</dt><dd>knowledge</dd></div>
+      </dl>
+    </section>
+  </div>
+  <script src="{{ url_for('static', path='/knowledge.js') }}" defer></script>
+</body>
+</html>

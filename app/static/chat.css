@@ -290,6 +290,19 @@ body {
   gap: 8px;
 }
 
+.nav-link {
+  font-size: 13px;
+  color: var(--muted);
+  text-decoration: none;
+  padding: 5px 8px;
+  border-radius: 10px;
+}
+
+.nav-link:hover {
+  color: var(--text);
+  background: var(--surface);
+}
+
 .agent-select {
   font: inherit;
   font-size: 13px;

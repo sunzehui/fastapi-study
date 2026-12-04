@@ -40,3 +40,8 @@ def index(request: Request):
 @app.get("/admin")
 def admin_page(request: Request):
     return templates.TemplateResponse(request, "admin.html")
+
+
+@app.get("/knowledge")
+def knowledge_page(request: Request):
+    return templates.TemplateResponse(request, "knowledge.html")
