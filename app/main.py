@@ -8,7 +8,7 @@ from fastapi.templating import Jinja2Templates
 from app.api import admin, api, chat, session
 from app.agents import api as agents_api
 from app.core.database import init_db
-from app.ledger import api as ledger
+from app.agents.ledger import api as ledger
 
 BASE_DIR = Path(__file__).resolve().parent
 

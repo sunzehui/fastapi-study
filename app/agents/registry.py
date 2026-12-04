@@ -1,6 +1,6 @@
 from .base import Agent
-from .generic import GenericAgent
-from ..ledger.agent import LedgerAgent
+from .general.agent import GenericAgent
+from .ledger.agent import LedgerAgent
 
 DEFAULT_AGENT = "ledger"
 

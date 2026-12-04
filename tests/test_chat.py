@@ -14,9 +14,9 @@ from sqlmodel import Session, select
 
 from app.main import app
 from app.core.config import config
-from app.ledger.model import LedgerEntry, LedgerPending
+from app.agents.ledger.model import LedgerEntry, LedgerPending
 from app.service import llm
-from app.ledger.tools import TOOL_SPECS
+from app.agents.ledger.tools import TOOL_SPECS
 from support import make_session, reset_db, stored_messages, test_engine
 
 client = TestClient(app)

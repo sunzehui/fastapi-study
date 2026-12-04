@@ -3,7 +3,7 @@ from sqlmodel import Session, create_engine, select
 
 import app.core.database as database
 from app.model.chat import ChatMessage, ChatSession
-from app.ledger.model import LedgerEntry, LedgerPending
+from app.agents.ledger.model import LedgerEntry, LedgerPending
 from app.model.llm_log import LlmCallLog, LlmToolCall
 
 test_engine = create_engine(
