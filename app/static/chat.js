@@ -76,6 +76,8 @@ function syncAgentControl(lockedAgent = null) {
 }
 
 async function loadAgents() {
+  // 记住重新渲染前的选择，避免接口晚到时把用户已经选好的智能体重置掉
+  const previous = agentSelect.value;
   try {
     const { data } = await axios.get("/api/agents");
     agents = Array.isArray(data) ? data : [];
@@ -90,8 +92,11 @@ async function loadAgents() {
     option.title = agent.description || "";
     agentSelect.append(option);
   }
-  if (agents.length && !agents.some((agent) => agent.name === selectedAgent)) {
+  const preferred = previous || selectedAgent;
+  if (agents.length && !agents.some((agent) => agent.name === preferred)) {
     selectedAgent = agents[0].name;
+  } else if (preferred) {
+    selectedAgent = preferred;
   }
   syncAgentControl();
 }
@@ -665,6 +670,12 @@ async function send() {
   const text = input.value.trim();
   if (!text || streaming) return;
 
+  // 以页面上实际选中的智能体为准；锁定时才用会话绑定的那个
+  const agentName = agentSelect.disabled
+    ? selectedAgent
+    : agentSelect.value || selectedAgent || "ledger";
+  if (!agentSelect.disabled) rememberAgent(agentName);
+
   const token = ++generation;
   setStreaming(true);
   follow = true;
@@ -675,7 +686,7 @@ async function send() {
 
   if (!activeSessionId) {
     try {
-      const session = await store.create(selectedAgent);
+      const session = await store.create(agentName);
       activeSessionId = session.id;
       store.setActiveId(session.id);
       syncAgentControl(session.agent);
@@ -747,8 +758,12 @@ async function send() {
 }
 
 async function boot() {
+  // 用户可能在加载过程中已经开始新对话/发送，这里用代次快照避免晚到的结果覆盖
+  const token = generation;
   await loadAgents();
+  if (token !== generation) return;
   const sessions = await refreshSessions();
+  if (token !== generation) return;
   const lastId = store.getActiveId();
   const target = sessions.find((item) => item.id === lastId) ?? sessions[0];
   if (!target) {
@@ -757,6 +772,7 @@ async function boot() {
   }
   try {
     const session = await store.get(target.id);
+    if (token !== generation) return;
     activeSessionId = session.id;
     store.setActiveId(session.id);
     renderMessages(session.messages);
