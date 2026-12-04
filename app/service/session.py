@@ -17,6 +17,7 @@ def make_title(text: str) -> str:
     return flat
 
 
+# 创建 session 数据库信息
 def append_message(
     db: Session,
     chat_session: ChatSession,

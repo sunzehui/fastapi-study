@@ -52,7 +52,7 @@ def _event(payload: dict) -> str:
 
 async def _stream_round(
     messages: list, options: dict
-) -> AsyncGenerator[tuple[str, object], None]:
+) -> AsyncGenerator[tuple[str, object]]:
     """跑一轮流式请求：逐段产出 ("content", text)，收尾产出 ("calls", tool_calls) 与 ("usage", usage)"""
     calls: dict[int, dict] = {}
     usage = None
@@ -72,7 +72,11 @@ async def _stream_round(
         for fragment in delta.tool_calls or []:
             slot = calls.setdefault(
                 fragment.index,
-                {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},
+                {
+                    "id": "",
+                    "type": "function",
+                    "function": {"name": "", "arguments": ""},
+                },
             )
             if fragment.id:
                 slot["id"] = fragment.id
@@ -87,9 +91,12 @@ async def event_generator(
     messages: list,
     on_finish: Callable[[str], None] | None = None,
     tools: list[dict] | None = None,
-    run_tools: Callable[[list[dict], str | None, int | None], tuple[list[dict], list[dict]]] | None = None,
+    run_tools: Callable[
+        [list[dict], str | None, int | None], tuple[list[dict], list[dict]]
+    ]
+    | None = None,
     recorder=None,
-) -> AsyncGenerator[str, None]:
+) -> AsyncGenerator[str]:
     """把上游流式响应包装成 SSE 事件流。
 
     事件依次可能为：{"content": 增量文本}、{"tools": 本轮工具调用及结果}、

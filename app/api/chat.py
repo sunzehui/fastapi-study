@@ -1,12 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException
-from openai.types.chat import ChatCompletionMessageParam
-
-from fastapi.responses import StreamingResponse
-
-from pydantic import BaseModel
-from sqlmodel import Session
 from time import perf_counter
 from uuid import uuid4
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
+from openai.types.chat import ChatCompletionMessageParam
+from pydantic import BaseModel
+from sqlmodel import Session
 
 from ..agents.registry import get_agent
 from ..core.database import get_session, session_scope
@@ -24,6 +23,7 @@ router = APIRouter(
 
 
 MAX_CONTEXT_CHARS = 2_000_000  # 约 100w token
+
 
 class ChatRequest(BaseModel):
     q: str
@@ -88,12 +88,15 @@ def _logged_completion(
 @router.post("")
 def chat(body: ChatRequest, db: Session = Depends(get_session)):
     # 参数验证
-    if(len(body.q) == 0):
+    if len(body.q) == 0:
         raise HTTPException(status_code=400, detail="未输入任何字符！")
     # 超过 100w token 长度报错
-    history_len = sum(len(m.get("content") or "") for m in body.messages
-                      if isinstance(m.get("content"), str))
-    
+    history_len = sum(
+        len(m.get("content") or "")
+        for m in body.messages
+        if isinstance(m.get("content"), str)
+    )
+
     if len(body.q) + history_len > MAX_CONTEXT_CHARS:
         raise HTTPException(status_code=400, detail="超过最大上下文，请开启新对话")
 
@@ -117,7 +120,12 @@ def chat(body: ChatRequest, db: Session = Depends(get_session)):
     message, calls, log_id = _logged_completion(recorder, messages, tools, rounds)
     while calls and rounds < MAX_TOOL_ROUNDS:
         appended, queued = agent.run_tools(
-            calls, db, session_id=body.session_id, content=message.content, log_id=log_id, recorder=recorder
+            calls,
+            db,
+            session_id=body.session_id,
+            content=message.content,
+            log_id=log_id,
+            recorder=recorder,
         )
         pending.extend(queued)
         rounds += 1
@@ -134,46 +142,51 @@ def chat(body: ChatRequest, db: Session = Depends(get_session)):
 
 @router.post("/stream")
 async def stream(body: ChatRequest):
-  with session_scope() as db:
-      chat_session = db.get(ChatSession, body.session_id)
-      if chat_session is None:
-          raise HTTPException(status_code=404, detail="会话不存在")
-      agent = _agent_for(chat_session)
-      append_message(db, chat_session, "user", body.q)
-  historyMsg = build_messages(body, agent)
+    with session_scope() as db:
+        chat_session = db.get(ChatSession, body.session_id)
+        if chat_session is None:
+            raise HTTPException(status_code=404, detail="会话不存在")
+        agent = _agent_for(chat_session)
+        append_message(db, chat_session, "user", body.q)
+    historyMsg = build_messages(body, agent)
 
-  recorder = CallRecorder(
-      turn_id=uuid4().hex,
-      session_id=body.session_id,
-      endpoint="stream",
-  )
+    recorder = CallRecorder(
+        turn_id=uuid4().hex,
+        session_id=body.session_id,
+        endpoint="stream",
+    )
 
-  def run_tools(calls: list[dict], content: str | None, log_id: int | None):
-      # 生成器在端点返回后才运行，只能自己按需开短会话，别占着连接流式全程
-      with session_scope() as db:
-          return agent.run_tools(
-              calls, db, session_id=body.session_id, content=content, log_id=log_id, recorder=recorder
-          )
+    def run_tools(calls: list[dict], content: str | None, log_id: int | None):
+        # 生成器在端点返回后才运行，只能自己按需开短会话，别占着连接流式全程
+        with session_scope() as db:
+            return agent.run_tools(
+                calls,
+                db,
+                session_id=body.session_id,
+                content=content,
+                log_id=log_id,
+                recorder=recorder,
+            )
 
-  def save_reply(text: str) -> None:
-      with session_scope() as db:
-          chat_session = db.get(ChatSession, body.session_id)
-          if chat_session is None:
-              return
-          append_message(db, chat_session, "assistant", text)
+    def save_reply(text: str) -> None:
+        with session_scope() as db:
+            chat_session = db.get(ChatSession, body.session_id)
+            if chat_session is None:
+                return
+            append_message(db, chat_session, "assistant", text)
 
-  return StreamingResponse(
-    event_generator(
-      historyMsg,
-      on_finish=save_reply,
-      tools=agent.tool_specs(),
-      run_tools=run_tools,
-      recorder=recorder,
-    ),
-      media_type="text/event-stream",
-      headers={
-        "Cache-Control": "no-cache",
-        "Connection": "keep-alive",
-        "X-Accel-Buffering": "no",  # 关键：禁用 Nginx 缓冲，防止“假卡顿”[reference:5][reference:6]
-    }
-  )
+    return StreamingResponse(
+        event_generator(
+            historyMsg,
+            on_finish=save_reply,
+            tools=agent.tool_specs(),
+            run_tools=run_tools,
+            recorder=recorder,
+        ),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",  # 关键：禁用 Nginx 缓冲，防止“假卡顿”[reference:5][reference:6]
+        },
+    )
