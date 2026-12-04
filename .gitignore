@@ -9,5 +9,8 @@ dist/
 # Virtual environments
 .venv
 
+# RAG 本地向量库
+.qdrant/
+
 # macOS
 .DS_Store

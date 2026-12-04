@@ -1,0 +1,88 @@
+import pytest
+from docx import Document
+from qdrant_client import QdrantClient
+from qdrant_client.models import PointStruct
+
+from app.rag.chunker import split_text
+from app.rag.embedding import EMBED_DIM
+from app.rag.parsers import parse_document
+from app.rag.store import ensure_collection, search, upsert
+
+
+def _unit(index: int) -> list[float]:
+    vector = [0.0] * EMBED_DIM
+    vector[index] = 1.0
+    return vector
+
+
+def test_parse_txt_and_markdown(tmp_path):
+    txt = tmp_path / "a.txt"
+    txt.write_text("你好\nworld", encoding="utf-8")
+    md = tmp_path / "b.md"
+    md.write_text("# 标题\n正文", encoding="utf-8")
+
+    assert parse_document(txt) == "你好\nworld"
+    assert parse_document(md) == "# 标题\n正文"
+
+
+def test_parse_docx(tmp_path):
+    path = tmp_path / "a.docx"
+    document = Document()
+    document.add_paragraph("第一段")
+    document.add_paragraph("第二段")
+    document.save(path)
+
+    assert parse_document(path) == "第一段\n第二段"
+
+
+def test_parse_unsupported_suffix(tmp_path):
+    path = tmp_path / "a.csv"
+    path.write_text("x", encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        parse_document(path)
+
+
+def test_split_text_uses_window_and_overlap():
+    chunks = split_text("0123456789", size=4, overlap=1)
+
+    assert chunks == ["0123", "3456", "6789"]
+    assert all(chunks[i][-1] == chunks[i + 1][0] for i in range(len(chunks) - 1))
+
+
+def test_split_text_without_overlap():
+    assert split_text("abcdef", size=3, overlap=0) == ["abc", "def"]
+
+
+def test_split_text_rejects_bad_params():
+    with pytest.raises(ValueError):
+        split_text("abc", size=0, overlap=0)
+    with pytest.raises(ValueError):
+        split_text("abc", size=4, overlap=4)
+    with pytest.raises(ValueError):
+        split_text("abc", size=4, overlap=-1)
+
+
+def test_split_text_blank_returns_empty():
+    assert split_text("   \n ", size=4, overlap=1) == []
+
+
+def test_qdrant_local_roundtrip(tmp_path):
+    client = QdrantClient(path=str(tmp_path / "qdrant"))
+    try:
+        ensure_collection(client)
+        upsert(
+            [
+                PointStruct(id=1, vector=_unit(0), payload={"text": "甲"}),
+                PointStruct(id=2, vector=_unit(1), payload={"text": "乙"}),
+            ],
+            client=client,
+        )
+
+        hits = search(_unit(0), client=client, limit=2)
+
+        assert [hit.id for hit in hits] == [1, 2]
+        assert hits[0].payload["text"] == "甲"
+        assert hits[0].score == pytest.approx(1.0)
+    finally:
+        client.close()

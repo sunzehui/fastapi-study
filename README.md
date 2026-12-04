@@ -5,3 +5,5 @@
 - 异常处理、
 - 流式输出，
 - 并能连接 MySQL。
+
+RAG 环境骨架（解析/切分/Embedding/Qdrant，完整流程待实现）：[docs/rag-environment.md](docs/rag-environment.md)
