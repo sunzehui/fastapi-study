@@ -65,7 +65,7 @@
         <button id="clear" class="ghost" type="button" hidden>清空</button>
       </div>
       <p id="queue-empty" class="empty">还没有选择文件</p>
-      <ul id="queue" class="queue" aria-live="polite"></ul>
+      <ul id="queue" class="queue" role="list" aria-live="polite"></ul>
     </section>
 
     <section class="panel" aria-labelledby="preview-title">
@@ -85,12 +85,12 @@
         <div id="preview-body" class="preview-body">
           <div class="preview-col">
             <h3>解析原文</h3>
-            <pre id="preview-text" class="preview-text"></pre>
+            <pre id="preview-text" class="preview-text" tabindex="0" role="region" aria-label="解析原文"></pre>
             <p id="preview-note" class="param-hint" hidden></p>
           </div>
           <div class="preview-col">
             <h3>切分结果</h3>
-            <ol id="chunk-list" class="chunk-list"></ol>
+            <ol id="chunk-list" class="chunk-list" tabindex="0" role="list" aria-label="切分结果"></ol>
             <p id="chunk-note" class="param-hint" hidden></p>
           </div>
         </div>
