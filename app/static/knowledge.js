@@ -57,16 +57,19 @@
   }
 
   function formatBytes(bytes) {
-    if (bytes < 1024) return `${bytes} B`;
+    const value = Number(bytes);
+    if (!Number.isFinite(value) || value < 0) return "—";
+    if (value < 1024) return `${Math.round(value)} B`;
     const units = ["KB", "MB", "GB"];
-    let value = bytes;
-    let unit = "B";
-    for (const next of units) {
-      if (value < 1024) break;
-      value /= 1024;
-      unit = next;
+    let size = value;
+    for (let index = 0; index < units.length; index += 1) {
+      size /= 1024;
+      const digits = size < 10 ? 1 : 0;
+      if (Number(size.toFixed(digits)) < 1024 || index === units.length - 1) {
+        return `${size.toFixed(digits)} ${units[index]}`;
+      }
     }
-    return `${value.toFixed(value < 10 ? 1 : 0)} ${unit}`;
+    return `${size.toFixed(0)} GB`;
   }
 
   function sleep(ms) {
@@ -79,7 +82,10 @@
       if (Array.isArray(data.detail)) {
         return data.detail.map((item) => item.msg || String(item)).join("；");
       }
-      return data.detail || `请求失败（${response.status}）`;
+      if (typeof data.detail === "string" && data.detail) {
+        return data.detail;
+      }
+      return `请求失败（${response.status}）`;
     } catch {
       return `请求失败（${response.status}）`;
     }
@@ -97,6 +103,7 @@
     const paramError = doc.getElementById("param-error");
     const queue = doc.getElementById("queue");
     const queueEmpty = doc.getElementById("queue-empty");
+    const queueStatus = doc.getElementById("queue-status");
     const clearButton = doc.getElementById("clear");
     const previewPanel = doc.getElementById("preview");
     const previewEmpty = doc.getElementById("preview-empty");
@@ -134,6 +141,10 @@
       element.hidden = !message;
     }
 
+    function announce(message) {
+      if (queueStatus) queueStatus.textContent = message;
+    }
+
     function isReady(item) {
       return item.status === "已解析" || item.status === "已入库";
     }
@@ -163,7 +174,8 @@
       const item = selectedItem();
       runButton.disabled =
         state.running || state.uploading > 0 || !hasReady || Boolean(error);
-      clearButton.hidden = state.items.length === 0 || state.running;
+      clearButton.hidden =
+        state.items.length === 0 || state.running || state.uploading > 0;
       dropzone.classList.toggle(
         "is-disabled",
         state.running || state.uploading > 0
@@ -196,7 +208,7 @@
       previewStatus.hidden = false;
       previewStatus.textContent = "正在切分…";
       previewError.hidden = true;
-      previewBody.hidden = false;
+      previewBody.hidden = true;
     }
 
     function resetPreview(item) {
@@ -211,92 +223,123 @@
         showPreviewEmpty(`正在解析 ${item.name}…`);
         return;
       }
-      if (item.status === "解析失败" || item.status === "切分失败") {
-        const label = item.status === "切分失败" ? "切分失败" : "解析失败";
-        showPreviewEmpty(`${label}：${item.error || "未知错误"}`);
+      if (item.status === "解析失败") {
+        showPreviewEmpty(`解析失败：${item.error || "未知错误"}`);
         return;
       }
       showPreviewLoading(item);
       scheduleSplit(item.id, 0);
     }
 
+    function createQueueEntry(item) {
+      const entry = doc.createElement("li");
+      entry.className = "queue-item";
+      entry.dataset.id = item.id;
+
+      const row = doc.createElement("div");
+      row.className = "file-row";
+
+      const select = doc.createElement("button");
+      select.type = "button";
+      select.className = "queue-select";
+      select.addEventListener("click", () => selectItem(item.id));
+
+      const meta = doc.createElement("span");
+      meta.className = "file-meta";
+      const name = doc.createElement("span");
+      name.className = "file-name";
+      name.textContent = item.name;
+      const size = doc.createElement("span");
+      size.className = "file-size";
+      meta.append(name, size);
+
+      const status = doc.createElement("span");
+      status.className = "file-status";
+
+      const chunks = doc.createElement("span");
+      chunks.className = "file-chunks";
+
+      select.append(meta, status, chunks);
+
+      const remove = doc.createElement("button");
+      remove.type = "button";
+      remove.className = "remove";
+      remove.textContent = "×";
+      remove.addEventListener("click", () => removeItem(item.id));
+
+      row.append(select, remove);
+
+      const progress = doc.createElement("div");
+      progress.className = "file-progress";
+      progress.setAttribute("role", "progressbar");
+      progress.setAttribute("aria-valuemin", "0");
+      progress.setAttribute("aria-valuemax", "100");
+      const bar = doc.createElement("span");
+      bar.className = "bar";
+      progress.append(bar);
+
+      entry.append(row, progress);
+      updateQueueEntry(entry, item);
+      return entry;
+    }
+
+    function updateQueueEntry(entry, item) {
+      entry.dataset.selected = item.id === state.selectedId ? "true" : "false";
+
+      const select = entry.querySelector(".queue-select");
+      select.disabled = state.running;
+      select.setAttribute(
+        "aria-pressed",
+        item.id === state.selectedId ? "true" : "false"
+      );
+      select.setAttribute("aria-label", `预览 ${item.name}`);
+
+      entry.querySelector(".file-name").textContent = item.name;
+      entry.querySelector(".file-size").textContent =
+        item.chars == null
+          ? formatBytes(item.size)
+          : `${formatBytes(item.size)} · ${item.chars} 字符`;
+
+      const status = entry.querySelector(".file-status");
+      status.textContent = item.status;
+      status.dataset.state = isReady(item)
+        ? "done"
+        : item.status === "解析失败"
+          ? "error"
+          : "pending";
+      status.title = item.error || "";
+
+      entry.querySelector(".file-chunks").textContent =
+        item.chunkCount == null ? "" : `${item.chunkCount} 块`;
+
+      const remove = entry.querySelector(".remove");
+      remove.disabled = state.running;
+      remove.setAttribute("aria-label", `移除 ${item.name}`);
+
+      entry
+        .querySelector(".file-progress")
+        .setAttribute("aria-valuenow", String(item.progress));
+      entry.querySelector(".bar").style.width = `${item.progress}%`;
+    }
+
     function renderQueue() {
-      queue.replaceChildren();
       queueEmpty.hidden = state.items.length !== 0;
 
+      const existing = new Map(
+        Array.from(queue.children, (entry) => [entry.dataset.id, entry])
+      );
+      let previous = null;
       for (const item of state.items) {
-        const entry = doc.createElement("li");
-        entry.className = "queue-item";
-        entry.dataset.selected = item.id === state.selectedId ? "true" : "false";
+        let entry = existing.get(item.id);
+        if (entry) existing.delete(item.id);
+        else entry = createQueueEntry(item);
+        updateQueueEntry(entry, item);
 
-        const row = doc.createElement("div");
-        row.className = "file-row";
-
-        const select = doc.createElement("button");
-        select.type = "button";
-        select.className = "queue-select";
-        select.disabled = state.running;
-        select.setAttribute(
-          "aria-pressed",
-          item.id === state.selectedId ? "true" : "false"
-        );
-        select.setAttribute("aria-label", `预览 ${item.name}`);
-        select.addEventListener("click", () => selectItem(item.id));
-
-        const meta = doc.createElement("span");
-        meta.className = "file-meta";
-        const name = doc.createElement("span");
-        name.className = "file-name";
-        name.textContent = item.name;
-        const size = doc.createElement("span");
-        size.className = "file-size";
-        size.textContent =
-          item.chars == null
-            ? formatBytes(item.size)
-            : `${formatBytes(item.size)} · ${item.chars} 字符`;
-        meta.append(name, size);
-
-        const status = doc.createElement("span");
-        status.className = "file-status";
-        status.textContent = item.status;
-        status.dataset.state = isReady(item)
-          ? "done"
-          : item.status === "解析失败" || item.status === "切分失败"
-            ? "error"
-            : "pending";
-        status.title = item.error || "";
-
-        const chunks = doc.createElement("span");
-        chunks.className = "file-chunks";
-        chunks.textContent =
-          item.chunkCount == null ? "" : `${item.chunkCount} 块`;
-
-        select.append(meta, status, chunks);
-
-        const remove = doc.createElement("button");
-        remove.type = "button";
-        remove.className = "remove";
-        remove.textContent = "×";
-        remove.setAttribute("aria-label", `移除 ${item.name}`);
-        remove.disabled = state.running;
-        remove.addEventListener("click", () => removeItem(item.id));
-
-        row.append(select, remove);
-
-        const progress = doc.createElement("div");
-        progress.className = "file-progress";
-        progress.setAttribute("role", "progressbar");
-        progress.setAttribute("aria-valuemin", "0");
-        progress.setAttribute("aria-valuemax", "100");
-        progress.setAttribute("aria-valuenow", String(item.progress));
-        const bar = doc.createElement("span");
-        bar.className = "bar";
-        bar.style.width = `${item.progress}%`;
-        progress.append(bar);
-
-        entry.append(row, progress);
-        queue.append(entry);
+        const expected = previous ? previous.nextSibling : queue.firstChild;
+        if (entry !== expected) queue.insertBefore(entry, expected);
+        previous = entry;
       }
+      for (const entry of existing.values()) entry.remove();
     }
 
     function renderPreview(item, data) {
@@ -358,6 +401,10 @@
       if (!item || !isReady(item) || state.running) return;
       const params = readParams();
       if (currentParamError()) return;
+      if (debounceId != null) {
+        clearTimeout(debounceId);
+        debounceId = null;
+      }
 
       const token = ++state.token;
       showPreviewLoading(item);
@@ -383,7 +430,7 @@
       if (debounceId != null) clearTimeout(debounceId);
       debounceId = setTimeout(() => {
         debounceId = null;
-        runSplit();
+        if (state.selectedId === itemId) runSplit();
       }, delay);
     }
 
@@ -399,23 +446,33 @@
         });
         if (!response.ok) throw new Error(await readError(response));
         const data = await response.json();
+        if (!state.items.includes(item)) return;
         item.text = data.text;
         item.chars = data.chars;
         item.status = "已解析";
         if (!state.selectedId) state.selectedId = item.id;
       } catch (err) {
+        if (!state.items.includes(item)) return;
         item.status = "解析失败";
         item.error = err.message;
       } finally {
         state.uploading -= 1;
         renderQueue();
         refreshControls();
+        if (!state.items.includes(item)) return;
+        announce(
+          item.status === "已解析"
+            ? `${item.name} 解析完成`
+            : `${item.name} 解析失败：${item.error}`
+        );
         if (state.selectedId === item.id) resetPreview(item);
       }
     }
 
     async function addFiles(fileList) {
       if (state.running || !fileList) return;
+      summary.hidden = true;
+      summaryNote.hidden = true;
       const rejected = [];
       const accepted = [];
       for (const file of fileList) {
@@ -456,15 +513,23 @@
 
     function removeItem(id) {
       if (state.running) return;
+      const target = state.items.find((item) => item.id === id);
       state.items = state.items.filter((item) => item.id !== id);
       if (state.selectedId === id) {
         const next = state.items.find(isReady) || state.items[0] || null;
         state.selectedId = next ? next.id : null;
       }
+      if (debounceId != null) {
+        clearTimeout(debounceId);
+        debounceId = null;
+      }
       state.token += 1;
+      summary.hidden = true;
+      summaryNote.hidden = true;
       renderQueue();
       refreshControls();
       resetPreview(selectedItem());
+      if (target) announce(`已移除 ${target.name}`);
     }
 
     function onParamsChanged() {
@@ -485,6 +550,11 @@
       const ready = state.items.filter(isReady);
       if (ready.length === 0) return;
 
+      if (debounceId != null) {
+        clearTimeout(debounceId);
+        debounceId = null;
+      }
+      state.token += 1;
       state.running = true;
       summary.hidden = true;
       summaryNote.hidden = true;
@@ -493,71 +563,88 @@
 
       const params = readParams();
       const runnable = [];
-      let skipped = state.items.length - ready.length;
+      const failed = [];
+      const notReady = state.items.length - ready.length;
+      let empty = 0;
 
-      for (const item of ready) {
-        try {
-          const data = await requestSplit(item.text, params);
-          if (data.chunk_count === 0) {
-            skipped += 1;
-            continue;
+      try {
+        for (const item of ready) {
+          try {
+            const data = await requestSplit(item.text, params);
+            if (data.chunk_count === 0) {
+              empty += 1;
+              continue;
+            }
+            item.chunkCount = data.chunk_count;
+            runnable.push(item);
+          } catch (err) {
+            failed.push(`${item.name}（${err.message}）`);
           }
-          item.chunkCount = data.chunk_count;
-          runnable.push(item);
-        } catch (err) {
-          item.status = "切分失败";
-          item.error = err.message;
-          skipped += 1;
         }
-      }
 
-      for (const item of runnable) {
-        const steps = [
-          { status: "解析中", progress: 20 },
-          { status: "切分中", progress: 45 },
-          { status: "向量化中", progress: 75 },
-          { status: "入库中", progress: 92 },
-        ];
-        for (const step of steps) {
-          item.status = step.status;
-          item.progress = step.progress;
+        for (const item of runnable) {
+          const steps = [
+            { status: "解析中", progress: 20 },
+            { status: "切分中", progress: 45 },
+            { status: "向量化中", progress: 75 },
+            { status: "入库中", progress: 92 },
+          ];
+          for (const step of steps) {
+            item.status = step.status;
+            item.progress = step.progress;
+            renderQueue();
+            await sleep(STEP_MS);
+          }
+          item.status = "已入库";
+          item.progress = 100;
           renderQueue();
-          await sleep(STEP_MS);
         }
-        item.status = "已入库";
-        item.progress = 100;
-        renderQueue();
-      }
 
-      const totalChunks = runnable.reduce(
-        (sum, item) => sum + (item.chunkCount || 0),
-        0
-      );
-      statFiles.textContent = String(runnable.length);
-      statChunks.textContent = String(totalChunks);
-      summaryNote.hidden = skipped === 0;
-      summaryNote.textContent = skipped
-        ? `已跳过 ${skipped} 个文件（解析失败或没有可切分文本）。`
-        : "";
-      summary.hidden = false;
-      state.running = false;
-      refreshControls();
-      renderQueue();
+        const totalChunks = runnable.reduce(
+          (sum, item) => sum + (item.chunkCount || 0),
+          0
+        );
+        statFiles.textContent = String(runnable.length);
+        statChunks.textContent = String(totalChunks);
+
+        const reasons = [];
+        if (notReady) reasons.push(`未解析成功 ${notReady} 个`);
+        if (empty) reasons.push(`没有可切分文本 ${empty} 个`);
+        if (failed.length) {
+          reasons.push(`切分失败 ${failed.length} 个：${failed.join("、")}`);
+        }
+        const skipped = notReady + empty + failed.length;
+        summaryNote.hidden = skipped === 0;
+        summaryNote.textContent = skipped
+          ? `已跳过 ${skipped} 个文件（${reasons.join("；")}）。`
+          : "";
+        summary.hidden = false;
+        announce(`入库完成：${runnable.length} 个文件，${totalChunks} 块`);
+      } finally {
+        state.running = false;
+        refreshControls();
+        renderQueue();
+        resetPreview(selectedItem());
+      }
+    }
+
+    function canPickFiles() {
+      return !state.running && state.uploading === 0;
     }
 
     dropzone.addEventListener("click", (event) => {
       if (event.target === input) return;
-      if (!state.running) input.click();
+      if (canPickFiles()) input.click();
     });
     dropzone.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
-        if (!state.running) input.click();
+        if (canPickFiles()) input.click();
       }
     });
     dropzone.addEventListener("dragover", (event) => {
       event.preventDefault();
-      if (!state.running) dropzone.classList.add("is-dragover");
+      if (canPickFiles()) dropzone.classList.add("is-dragover");
     });
     dropzone.addEventListener("dragleave", () => {
       dropzone.classList.remove("is-dragover");
@@ -565,7 +652,7 @@
     dropzone.addEventListener("drop", (event) => {
       event.preventDefault();
       dropzone.classList.remove("is-dragover");
-      addFiles(event.dataTransfer?.files);
+      if (canPickFiles()) addFiles(event.dataTransfer?.files);
     });
     input.addEventListener("change", () => {
       addFiles(input.files);
@@ -579,12 +666,18 @@
     clearButton.addEventListener("click", () => {
       state.items = [];
       state.selectedId = null;
+      if (debounceId != null) {
+        clearTimeout(debounceId);
+        debounceId = null;
+      }
       state.token += 1;
       summary.hidden = true;
       summaryNote.hidden = true;
+      showError(fileError, "");
       renderQueue();
       refreshControls();
       resetPreview(null);
+      announce("已清空文件列表");
     });
 
     refreshControls();
@@ -602,6 +695,7 @@
     validateChunkParams,
     buildSplitBody,
     formatBytes,
+    readError,
     initPage,
   };
 
