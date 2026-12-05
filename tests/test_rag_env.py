@@ -258,3 +258,18 @@ def test_split_text_counts_merged_chunks_against_limit():
 def test_hard_split_reports_global_limit():
     with pytest.raises(ValueError, match="块数超过 2"):
         split_text("ab\nghijkl", size=2, overlap=0, mode="line", max_chunks=2)
+
+
+def test_separator_mode_ignores_blank_windows_for_limit():
+    assert split_text("   abc", size=1, overlap=0, mode="line", max_chunks=4) == [
+        "a",
+        "b",
+        "c",
+    ]
+    assert split_text("abc   ", size=1, overlap=0, mode="line", max_chunks=3) == [
+        "a",
+        "b",
+        "c",
+    ]
+    with pytest.raises(ValueError, match="块数超过 2"):
+        split_text("   abc", size=1, overlap=0, mode="line", max_chunks=2)

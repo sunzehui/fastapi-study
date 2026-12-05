@@ -55,6 +55,27 @@ def _fixed_chunk_count(n: int, size: int, overlap: int) -> int:
     return full + 1 + (1 if n > full * step + size else 0)
 
 
+def _count_nonblank_windows(
+    text: str, size: int, overlap: int, limit: int
+) -> int:
+    """按窗口推进规则数非空白块，超过 limit 立即返回，不分配块列表。"""
+    step = size - overlap
+    count = 0
+    prev_end = 0
+    kept = False
+    for start in range(0, len(text), step):
+        chunk = text[start : start + size]
+        if kept and start + len(chunk) <= prev_end:
+            continue
+        kept = True
+        prev_end = start + len(chunk)
+        if chunk.strip():
+            count += 1
+            if count > limit:
+                return count
+    return count
+
+
 def _split_fixed(
     text: str, size: int, overlap: int, max_chunks: int | None = None
 ) -> list[str]:
@@ -121,7 +142,9 @@ def _split_by_units(
                 add(current)
                 current = []
             remaining = None if max_chunks is None else max_chunks - total
-            if remaining is not None and _fixed_chunk_count(len(unit), size, overlap) > remaining:
+            if remaining is not None and (
+                _count_nonblank_windows(unit, size, overlap, remaining) > remaining
+            ):
                 raise _limit_error(max_chunks)
             pieces = [
                 piece for piece in _split_fixed(unit, size, overlap) if piece.strip()
