@@ -94,6 +94,12 @@ test("readError 提取可读的服务端错误", async () => {
     "a；b"
   );
   assert.strictEqual(
+    await readError(
+      response({ detail: [{ msg: "Value error, 文本超过字符上限" }] }, 422)
+    ),
+    "文本超过字符上限"
+  );
+  assert.strictEqual(
     await readError(response({ detail: { msg: "x" } }, 422)),
     "请求失败（422）"
   );

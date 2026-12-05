@@ -2,6 +2,7 @@ from fastapi.testclient import TestClient
 
 from app.api import knowledge
 from app.main import app
+from app.schema import knowledge as knowledge_schema
 
 client = TestClient(app)
 
@@ -38,6 +39,18 @@ def test_upload_rejects_oversized_file(monkeypatch):
     )
 
     assert response.status_code == 413
+
+
+def test_upload_rejects_parsed_text_over_split_limit(monkeypatch):
+    monkeypatch.setattr(knowledge, "MAX_SPLIT_TEXT", 8)
+
+    response = client.post(
+        "/api/knowledge/upload",
+        files={"file": ("note.txt", b"0123456789", "text/plain")},
+    )
+
+    assert response.status_code == 413
+    assert "字符上限" in response.json()["detail"]
 
 
 def test_upload_accepts_file_at_limit(monkeypatch):
@@ -122,6 +135,18 @@ def test_split_rejects_oversized_size():
     )
 
     assert response.status_code == 422
+
+
+def test_split_rejects_overlong_text_with_chinese_message(monkeypatch):
+    monkeypatch.setattr(knowledge_schema, "MAX_SPLIT_TEXT", 4)
+
+    response = client.post(
+        "/api/knowledge/split",
+        json={"text": "abcde", "mode": "fixed", "size": 4, "overlap": 1},
+    )
+
+    assert response.status_code == 422
+    assert "字符上限" in response.json()["detail"][0]["msg"]
 
 
 def test_split_rejects_unknown_mode():

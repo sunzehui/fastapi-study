@@ -80,7 +80,9 @@
     try {
       const data = await response.json();
       if (Array.isArray(data.detail)) {
-        return data.detail.map((item) => item.msg || String(item)).join("；");
+        return data.detail
+          .map((item) => (item.msg || String(item)).replace(/^Value error, /, ""))
+          .join("；");
       }
       if (typeof data.detail === "string" && data.detail) {
         return data.detail;

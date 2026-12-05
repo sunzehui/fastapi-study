@@ -6,7 +6,12 @@ from starlette.concurrency import run_in_threadpool
 
 from ..rag.chunker import split_text
 from ..rag.parsers import SUPPORTED_SUFFIXES, parse_bytes
-from ..schema.knowledge import SplitRequest, SplitResult, UploadResult
+from ..schema.knowledge import (
+    MAX_SPLIT_TEXT,
+    SplitRequest,
+    SplitResult,
+    UploadResult,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +44,12 @@ async def upload(file: UploadFile = File(...)):
         raise HTTPException(
             status_code=400, detail="解析失败：文件内容无法解析"
         ) from None
+
+    if len(text) > MAX_SPLIT_TEXT:
+        raise HTTPException(
+            status_code=413,
+            detail=f"解析后文本超过 {MAX_SPLIT_TEXT:,} 字符上限",
+        )
 
     return {"name": name, "chars": len(text), "text": text}
 
