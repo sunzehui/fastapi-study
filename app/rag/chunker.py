@@ -1,10 +1,10 @@
 import re
-from typing import Literal
+from typing import Literal, get_args
 
 from ..core.config import config
 
-_MODES = {"fixed", "line", "paragraph"}
 Mode = Literal["fixed", "line", "paragraph"]
+_MODES = set(get_args(Mode))
 
 
 def split_text(
@@ -37,6 +37,7 @@ def split_text(
 
 
 def _split_fixed(text: str, size: int, overlap: int) -> list[str]:
+    """按 step 窗口切分，仅当整窗已被上一保留窗按位置覆盖时跳过尾窗。"""
     step = size - overlap
     chunks: list[str] = []
     prev_end = 0
@@ -93,4 +94,5 @@ def _split_by_units(text: str, mode: Mode, size: int, overlap: int) -> list[str]
         current.append(unit)
     if current:
         built.append(current)
-    return [chunk if isinstance(chunk, str) else join.join(chunk) for chunk in built]
+    chunks = [chunk if isinstance(chunk, str) else join.join(chunk) for chunk in built]
+    return [chunk for chunk in chunks if chunk.strip()]

@@ -136,6 +136,28 @@ def test_split_text_rejects_unknown_mode():
         split_text("abc", size=4, overlap=1, mode="sentence")
 
 
+def test_split_text_fixed_allows_overlap_over_half_size():
+    assert split_text("abcdefgh", size=6, overlap=5) == [
+        "abcdef",
+        "bcdefg",
+        "cdefgh",
+    ]
+
+
+def test_split_text_separator_mode_drops_whitespace_only_chunks():
+    assert split_text("abc   \nxy", size=3, overlap=0, mode="line") == ["abc", "xy"]
+
+
+def test_split_text_hard_split_starts_fresh_chunk():
+    assert split_text("aaaaaaaaaaaa\nxy", size=6, overlap=4, mode="line") == [
+        "aaaaaa",
+        "aaaaaa",
+        "aaaaaa",
+        "aaaaaa",
+        "xy",
+    ]
+
+
 def test_qdrant_local_roundtrip(tmp_path):
     client = QdrantClient(path=str(tmp_path / "qdrant"))
     try:
