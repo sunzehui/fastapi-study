@@ -1,3 +1,4 @@
+import tempfile
 from pathlib import Path
 
 from docx import Document
@@ -17,5 +18,25 @@ def parse_document(path: str | Path) -> str:
             page.extract_text() or "" for page in PdfReader(str(file)).pages
         )
     if suffix == ".docx":
-        return "\n".join(paragraph.text for paragraph in Document(str(file)).paragraphs)
+        paragraphs = [
+            paragraph.text
+            for paragraph in Document(str(file)).paragraphs
+            if paragraph.text.strip()
+        ]
+        return "\n\n".join(paragraphs)
     raise ValueError(f"不支持的文件类型：{suffix or '(无后缀)'}")
+
+
+def parse_bytes(filename: str, data: bytes) -> str:
+    """把上传的 bytes 落到同后缀临时文件后复用 parse_document。"""
+    suffix = Path(filename).suffix.lower()
+    if suffix not in SUPPORTED_SUFFIXES:
+        raise ValueError(f"不支持的文件类型：{suffix or '(无后缀)'}")
+
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as temp:
+        temp.write(data)
+        temp_path = Path(temp.name)
+    try:
+        return parse_document(temp_path)
+    finally:
+        temp_path.unlink(missing_ok=True)

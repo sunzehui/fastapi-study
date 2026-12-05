@@ -5,7 +5,7 @@ from qdrant_client.models import PointStruct
 
 from app.rag.chunker import split_text
 from app.rag.embedding import EMBED_DIM
-from app.rag.parsers import parse_document
+from app.rag.parsers import parse_bytes, parse_document
 from app.rag.store import ensure_collection, search, upsert
 
 
@@ -32,7 +32,7 @@ def test_parse_docx(tmp_path):
     document.add_paragraph("第二段")
     document.save(path)
 
-    assert parse_document(path) == "第一段\n第二段"
+    assert parse_document(path) == "第一段\n\n第二段"
 
 
 def test_parse_unsupported_suffix(tmp_path):
@@ -177,3 +177,14 @@ def test_qdrant_local_roundtrip(tmp_path):
         assert hits[0].score == pytest.approx(1.0)
     finally:
         client.close()
+
+
+def test_parse_bytes_txt():
+    data = "第一行\n第二行".encode("utf-8")
+
+    assert parse_bytes("note.txt", data) == "第一行\n第二行"
+
+
+def test_parse_bytes_rejects_unsupported_suffix():
+    with pytest.raises(ValueError):
+        parse_bytes("note.csv", b"a,b")
