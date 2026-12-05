@@ -142,7 +142,11 @@
     }
 
     function announce(message) {
-      if (queueStatus) queueStatus.textContent = message;
+      if (!queueStatus) return;
+      queueStatus.textContent = "";
+      setTimeout(() => {
+        if (queueStatus) queueStatus.textContent = message;
+      }, 0);
     }
 
     function isReady(item) {
@@ -513,6 +517,10 @@
 
     function removeItem(id) {
       if (state.running) return;
+      const focusedRow = doc.activeElement
+        ? doc.activeElement.closest(".queue-item")
+        : null;
+      const hadFocus = focusedRow?.dataset.id === id;
       const target = state.items.find((item) => item.id === id);
       state.items = state.items.filter((item) => item.id !== id);
       if (state.selectedId === id) {
@@ -529,6 +537,11 @@
       renderQueue();
       refreshControls();
       resetPreview(selectedItem());
+      if (hadFocus) {
+        const nextRow = queue.querySelector(".queue-select");
+        if (nextRow) nextRow.focus();
+        else dropzone.focus();
+      }
       if (target) announce(`已移除 ${target.name}`);
     }
 
@@ -537,7 +550,7 @@
       refreshControls();
       const item = selectedItem();
       if (!item || !isReady(item) || currentParamError()) return;
-      previewStats.textContent = `${item.chars} 字符 · 切分中…`;
+      showPreviewLoading(item);
       scheduleSplit(item.id);
     }
 
