@@ -1,8 +1,10 @@
 import re
+from typing import Literal
 
 from ..core.config import config
 
 _MODES = {"fixed", "line", "paragraph"}
+Mode = Literal["fixed", "line", "paragraph"]
 
 
 def split_text(
@@ -10,12 +12,13 @@ def split_text(
     *,
     size: int | None = None,
     overlap: int | None = None,
-    mode: str = "fixed",
+    mode: Mode = "fixed",
 ) -> list[str]:
     """按固定长度、换行或段落切分文本。
 
     size/overlap 缺省时读 config.rag_chunk_size / config.rag_chunk_overlap。
     分隔符模式先拆行/段，再把相邻单元合并到 size 以内；超长单元退回定长切分。
+    超长单元硬切后，下一个单元从头开始，不做整单元回带。
     """
     size = config.rag_chunk_size if size is None else size
     overlap = config.rag_chunk_overlap if overlap is None else overlap
@@ -36,16 +39,19 @@ def split_text(
 def _split_fixed(text: str, size: int, overlap: int) -> list[str]:
     step = size - overlap
     chunks: list[str] = []
+    prev_end = 0
     for start in range(0, len(text), step):
         chunk = text[start : start + size]
-        # 尾部剩余长度不超过 overlap 时，全被上一块覆盖，不重复收尾
-        if chunks and chunk in chunks[-1]:
+        # 只有整块已被上一块按位置完全覆盖时才跳过，避免丢弃重复文本的尾窗
+        if chunks and start + len(chunk) <= prev_end:
             continue
         chunks.append(chunk)
+        prev_end = start + len(chunk)
     return chunks
 
 
-def _split_units(text: str, mode: str) -> list[str]:
+def _split_units(text: str, mode: Mode) -> list[str]:
+    """把文本拆成非空的行或段落单元（统一换行符，丢弃空白单元）。"""
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     if mode == "line":
         raw = text.split("\n")
@@ -57,6 +63,7 @@ def _split_units(text: str, mode: str) -> list[str]:
 def _carry_back(
     units: list[str], overlap: int, size: int, next_unit: str, join: str
 ) -> list[str]:
+    """回带前一块中的整单元作为重叠；只带整单元，总长受 overlap 与 size 双重限制。"""
     carried: list[str] = []
     for unit in reversed(units):
         candidate = [unit, *carried]
@@ -68,7 +75,8 @@ def _carry_back(
     return carried
 
 
-def _split_by_units(text: str, mode: str, size: int, overlap: int) -> list[str]:
+def _split_by_units(text: str, mode: Mode, size: int, overlap: int) -> list[str]:
+    """按行/段合并到 size 内，回带重叠仅限整单元；超长单元退回定长硬切。"""
     join = "\n" if mode == "line" else "\n\n"
     built: list[list[str] | str] = []
     current: list[str] = []

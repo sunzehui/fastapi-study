@@ -54,6 +54,35 @@ def test_split_text_without_overlap():
     assert split_text("abcdef", size=3, overlap=0) == ["abc", "def"]
 
 
+def test_split_text_fixed_keeps_repetitive_tail_window():
+    assert split_text("aaaaaa", size=4, overlap=2) == ["aaaa", "aaaa"]
+
+
+def test_split_text_hard_split_keeps_repetitive_unit_tail():
+    assert split_text("aaaaaaaa\nxx", size=4, overlap=2, mode="line") == [
+        "aaaa",
+        "aaaa",
+        "aaaa",
+        "xx",
+    ]
+
+
+def test_split_text_overlap_skipped_when_it_would_exceed_size():
+    assert split_text("aaaa\nbbbb\ncccc", size=6, overlap=4, mode="line") == [
+        "aaaa",
+        "bbbb",
+        "cccc",
+    ]
+
+
+def test_split_text_carries_back_multiple_whole_units():
+    assert split_text("a\nb\nc\nd\ne", size=5, overlap=3, mode="line") == [
+        "a\nb\nc",
+        "b\nc\nd",
+        "c\nd\ne",
+    ]
+
+
 def test_split_text_rejects_bad_params():
     with pytest.raises(ValueError):
         split_text("abc", size=0, overlap=0)
