@@ -1,8 +1,11 @@
-from typing import Literal
-
 from pydantic import BaseModel, Field, model_validator
 
-ChunkMode = Literal["fixed", "line", "paragraph"]
+from ..rag.chunker import Mode
+
+ChunkMode = Mode
+
+MAX_CHUNK_SIZE = 8000
+MAX_SPLIT_TEXT = 10_000_000
 
 
 class UploadResult(BaseModel):
@@ -18,13 +21,13 @@ class ChunkItem(BaseModel):
 
 
 class SplitRequest(BaseModel):
-    text: str
+    text: str = Field(max_length=MAX_SPLIT_TEXT)
     mode: ChunkMode = "fixed"
-    size: int = Field(ge=1)
+    size: int = Field(ge=1, le=MAX_CHUNK_SIZE)
     overlap: int = Field(ge=0)
 
     @model_validator(mode="after")
-    def _overlap_less_than_size(self):
+    def _overlap_less_than_size(self) -> "SplitRequest":
         if self.overlap >= self.size:
             raise ValueError("overlap 必须小于 size")
         return self

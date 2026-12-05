@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
@@ -6,6 +7,8 @@ from starlette.concurrency import run_in_threadpool
 from ..rag.chunker import split_text
 from ..rag.parsers import SUPPORTED_SUFFIXES, parse_bytes
 from ..schema.knowledge import SplitRequest, SplitResult, UploadResult
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/knowledge", tags=["knowledge"])
 
@@ -24,12 +27,18 @@ async def upload(file: UploadFile = File(...)):
 
     data = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(data) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="文件超过 10MB 上限")
+        raise HTTPException(
+            status_code=413,
+            detail=f"文件超过 {MAX_UPLOAD_BYTES // (1024 * 1024)}MB 上限",
+        )
 
     try:
         text = await run_in_threadpool(parse_bytes, name, data)
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"解析失败：{exc}") from None
+    except Exception:
+        logger.exception("解析上传文件失败：%s", name)
+        raise HTTPException(
+            status_code=400, detail="解析失败：文件内容无法解析"
+        ) from None
 
     return {"name": name, "chars": len(text), "text": text}
 
@@ -38,15 +47,14 @@ async def upload(file: UploadFile = File(...)):
 def split(body: SplitRequest):
     try:
         chunks = split_text(
-            body.text, size=body.size, overlap=body.overlap, mode=body.mode
+            body.text,
+            size=body.size,
+            overlap=body.overlap,
+            mode=body.mode,
+            max_chunks=MAX_SPLIT_CHUNKS,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
-
-    if len(chunks) > MAX_SPLIT_CHUNKS:
-        raise HTTPException(
-            status_code=400, detail="切分块数超过 10000，请增大 Chunk Size"
-        )
 
     return {
         "mode": body.mode,

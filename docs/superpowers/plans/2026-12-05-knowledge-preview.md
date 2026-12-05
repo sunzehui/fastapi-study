@@ -1680,6 +1680,17 @@ git commit -m "Document knowledge preview endpoints"
 
 ---
 
+## 执行期修订（2026-12-05）
+
+Task 3 代码评审发现切分接口在 `size` 无上限时可被小请求放大成大量内存分配，已在合并前修复：
+
+- `split_text` 新增可选 `max_chunks`，边生成边检查；`_split_fixed` 用 `_fixed_chunk_count` 预判块数，超限时直接报错、不分配列表。
+- `SplitRequest.size` 加上限 `le=8000`（`MAX_CHUNK_SIZE`），`text` 加 `max_length=10_000_000`。
+- 上传解析失败返回固定文案 `解析失败：文件内容无法解析`，详细异常只写服务端日志，避免泄露临时文件路径。
+- 限额提示由常量推导，不再硬编码 `10MB` / `10000`。
+
+对后续任务的影响：Task 4 的 Chunk Size 输入需加 `max="8000"`；Task 5 的 `validateChunkParams` 需拒绝 `size > 8000`，并补一条对应测试。
+
 ## 自查清单
 
 - [ ] 三种切分模式都有单元测试和接口测试

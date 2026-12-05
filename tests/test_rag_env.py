@@ -236,3 +236,13 @@ def test_parse_bytes_removes_temp_file_when_parsing_fails(tmp_path, monkeypatch)
         parse_bytes("note.txt", b"data")
 
     assert list(tmp_path.iterdir()) == []
+
+
+def test_split_text_stops_at_max_chunks_for_fixed():
+    with pytest.raises(ValueError, match="块数"):
+        split_text("abcdef", size=1, overlap=0, max_chunks=3)
+
+
+def test_split_text_stops_at_max_chunks_for_hard_split():
+    with pytest.raises(ValueError, match="块数"):
+        split_text("abcdef\nxx", size=1, overlap=0, mode="line", max_chunks=3)

@@ -40,6 +40,28 @@ def test_upload_rejects_oversized_file(monkeypatch):
     assert response.status_code == 413
 
 
+def test_upload_accepts_file_at_limit(monkeypatch):
+    monkeypatch.setattr(knowledge, "MAX_UPLOAD_BYTES", 8)
+
+    response = client.post(
+        "/api/knowledge/upload",
+        files={"file": ("note.txt", b"01234567", "text/plain")},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["chars"] == 8
+
+
+def test_upload_rejects_non_utf8_txt():
+    response = client.post(
+        "/api/knowledge/upload",
+        files={"file": ("note.txt", b"\xff\xfe\xfa", "text/plain")},
+    )
+
+    assert response.status_code == 400
+    assert "解析失败" in response.json()["detail"]
+
+
 def test_upload_rejects_broken_docx():
     response = client.post(
         "/api/knowledge/upload",
@@ -66,7 +88,10 @@ def test_split_line_mode():
     data = response.json()
     assert data["chunk_count"] == 2
     assert data["char_count"] == 14
-    assert [item["text"] for item in data["chunks"]] == ["aaaa\nbbbb", "cccc"]
+    assert data["chunks"] == [
+        {"index": 0, "chars": 9, "text": "aaaa\nbbbb"},
+        {"index": 1, "chars": 4, "text": "cccc"},
+    ]
 
 
 def test_split_empty_text():
@@ -84,6 +109,15 @@ def test_split_rejects_bad_overlap():
     response = client.post(
         "/api/knowledge/split",
         json={"text": "abc", "mode": "fixed", "size": 4, "overlap": 4},
+    )
+
+    assert response.status_code == 422
+
+
+def test_split_rejects_oversized_size():
+    response = client.post(
+        "/api/knowledge/split",
+        json={"text": "abc", "mode": "fixed", "size": 8001, "overlap": 0},
     )
 
     assert response.status_code == 422

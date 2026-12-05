@@ -13,12 +13,14 @@ def split_text(
     size: int | None = None,
     overlap: int | None = None,
     mode: Mode = "fixed",
+    max_chunks: int | None = None,
 ) -> list[str]:
     """按固定长度、换行或段落切分文本。
 
     size/overlap 缺省时读 config.rag_chunk_size / config.rag_chunk_overlap。
     分隔符模式先拆行/段，再把相邻单元合并到 size 以内；超长单元退回定长切分。
     超长单元硬切后，下一个单元从头开始，不做整单元回带。
+    max_chunks 用于边切边检查块数上限，避免先生成海量块再判断。
     """
     size = config.rag_chunk_size if size is None else size
     overlap = config.rag_chunk_overlap if overlap is None else overlap
@@ -28,16 +30,37 @@ def split_text(
         raise ValueError("overlap 必须满足 0 <= overlap < size")
     if mode not in _MODES:
         raise ValueError("mode 必须为 fixed/line/paragraph")
+    if max_chunks is not None and max_chunks < 0:
+        raise ValueError("max_chunks 必须不小于 0")
 
     if not text.strip():
         return []
     if mode == "fixed":
-        return _split_fixed(text.strip(), size, overlap)
-    return _split_by_units(text, mode, size, overlap)
+        return _split_fixed(text.strip(), size, overlap, max_chunks)
+    return _split_by_units(text, mode, size, overlap, max_chunks)
 
 
-def _split_fixed(text: str, size: int, overlap: int) -> list[str]:
+def _limit_error(max_chunks: int) -> ValueError:
+    return ValueError(f"切分块数超过 {max_chunks} 上限")
+
+
+def _fixed_chunk_count(n: int, size: int, overlap: int) -> int:
+    """按窗口推进规则预先算出会保留的块数，避免先分配整块列表再判断上限。"""
+    if n <= 0:
+        return 0
+    if n <= size:
+        return 1
+    step = size - overlap
+    full = (n - size) // step
+    return full + 1 + (1 if n > full * step + size else 0)
+
+
+def _split_fixed(
+    text: str, size: int, overlap: int, max_chunks: int | None = None
+) -> list[str]:
     """按 step 窗口切分，仅当整窗已被上一保留窗按位置覆盖时跳过尾窗。"""
+    if max_chunks is not None and _fixed_chunk_count(len(text), size, overlap) > max_chunks:
+        raise _limit_error(max_chunks)
     step = size - overlap
     chunks: list[str] = []
     prev_end = 0
@@ -76,23 +99,37 @@ def _carry_back(
     return carried
 
 
-def _split_by_units(text: str, mode: Mode, size: int, overlap: int) -> list[str]:
+def _split_by_units(
+    text: str, mode: Mode, size: int, overlap: int, max_chunks: int | None = None
+) -> list[str]:
     """按行/段合并到 size 内，回带重叠仅限整单元；超长单元退回定长硬切。"""
     join = "\n" if mode == "line" else "\n\n"
     built: list[list[str] | str] = []
     current: list[str] = []
+    total = 0
+
+    def add(entry: list[str]) -> None:
+        nonlocal total
+        built.append(entry)
+        total += 1
+        if max_chunks is not None and total > max_chunks:
+            raise _limit_error(max_chunks)
+
     for unit in _split_units(text, mode):
         if len(unit) > size:
             if current:
-                built.append(current)
+                add(current)
                 current = []
-            built.extend(_split_fixed(unit, size, overlap))
+            remaining = None if max_chunks is None else max_chunks - total
+            pieces = _split_fixed(unit, size, overlap, remaining)
+            built.extend(pieces)
+            total += len(pieces)
             continue
         if current and len(join.join([*current, unit])) > size:
-            built.append(current)
+            add(current)
             current = _carry_back(current, overlap, size, unit, join)
         current.append(unit)
     if current:
-        built.append(current)
+        add(current)
     chunks = [chunk if isinstance(chunk, str) else join.join(chunk) for chunk in built]
     return [chunk for chunk in chunks if chunk.strip()]
