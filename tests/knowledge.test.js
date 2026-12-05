@@ -3,9 +3,11 @@ const assert = require("node:assert");
 const {
   SUPPORTED_SUFFIXES,
   EMBED_DIM,
+  MODE_LABELS,
   isSupportedFile,
+  isChunkMode,
   validateChunkParams,
-  estimateChunks,
+  buildSplitBody,
   formatBytes,
 } = require("../app/static/knowledge.js");
 
@@ -22,19 +24,34 @@ test("embedding 维度与后端 bge-small-zh 一致", () => {
   assert.strictEqual(EMBED_DIM, 512);
 });
 
+test("三种切分方式都有中文标签", () => {
+  assert.deepStrictEqual(Object.keys(MODE_LABELS).sort(), [
+    "fixed",
+    "line",
+    "paragraph",
+  ]);
+  assert.strictEqual(isChunkMode("line"), true);
+  assert.strictEqual(isChunkMode("sentence"), false);
+});
+
 test("切分参数校验", () => {
   assert.strictEqual(validateChunkParams(800, 100), null);
   assert.match(validateChunkParams(0, 0), /Chunk Size/);
   assert.match(validateChunkParams(Number.NaN, 0), /Chunk Size/);
+  assert.match(validateChunkParams(8001, 0), /8000/);
   assert.match(validateChunkParams(800, -1), /Chunk Overlap/);
   assert.match(validateChunkParams(800, 800), /小于/);
 });
 
-test("块数按有效步长估算", () => {
-  assert.strictEqual(estimateChunks(0, 800, 100), 1);
-  assert.strictEqual(estimateChunks(700, 800, 100), 1);
-  assert.strictEqual(estimateChunks(701, 800, 100), 2);
-  assert.strictEqual(estimateChunks(1600, 800, 100), 3);
+test("切分请求体只带后端需要的字段", () => {
+  const body = buildSplitBody("正文", { mode: "paragraph", size: 800, overlap: 100 });
+
+  assert.deepStrictEqual(body, {
+    text: "正文",
+    mode: "paragraph",
+    size: 800,
+    overlap: 100,
+  });
 });
 
 test("文件大小格式化", () => {
