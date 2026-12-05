@@ -67,6 +67,46 @@ def test_split_text_blank_returns_empty():
     assert split_text("   \n ", size=4, overlap=1) == []
 
 
+def test_split_text_line_mode_merges_short_lines():
+    assert split_text("aaaa\nbbbb\ncccc", size=10, overlap=0, mode="line") == [
+        "aaaa\nbbbb",
+        "cccc",
+    ]
+
+
+def test_split_text_line_mode_drops_blank_lines():
+    assert split_text("a\n\n\n  \nb\nc", size=3, overlap=0, mode="line") == ["a\nb", "c"]
+
+
+def test_split_text_paragraph_mode_merges_short_paragraphs():
+    text = "P1 line1\nline2\n\nP2\n\nP3"
+    assert split_text(text, size=20, overlap=0, mode="paragraph") == [
+        "P1 line1\nline2\n\nP2",
+        "P3",
+    ]
+
+
+def test_split_text_paragraph_mode_hard_splits_long_paragraph():
+    assert split_text("0123456789\n\nAB", size=4, overlap=1, mode="paragraph") == [
+        "0123",
+        "3456",
+        "6789",
+        "AB",
+    ]
+
+
+def test_split_text_separator_mode_carries_back_whole_lines():
+    assert split_text("aaaa\nbbbb\ncccc", size=10, overlap=4, mode="line") == [
+        "aaaa\nbbbb",
+        "bbbb\ncccc",
+    ]
+
+
+def test_split_text_rejects_unknown_mode():
+    with pytest.raises(ValueError):
+        split_text("abc", size=4, overlap=1, mode="sentence")
+
+
 def test_qdrant_local_roundtrip(tmp_path):
     client = QdrantClient(path=str(tmp_path / "qdrant"))
     try:
