@@ -121,7 +121,11 @@ def _split_by_units(
                 add(current)
                 current = []
             remaining = None if max_chunks is None else max_chunks - total
-            pieces = _split_fixed(unit, size, overlap, remaining)
+            if remaining is not None and _fixed_chunk_count(len(unit), size, overlap) > remaining:
+                raise _limit_error(max_chunks)
+            pieces = [
+                piece for piece in _split_fixed(unit, size, overlap) if piece.strip()
+            ]
             built.extend(pieces)
             total += len(pieces)
             continue

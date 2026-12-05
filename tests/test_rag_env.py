@@ -246,3 +246,15 @@ def test_split_text_stops_at_max_chunks_for_fixed():
 def test_split_text_stops_at_max_chunks_for_hard_split():
     with pytest.raises(ValueError, match="块数"):
         split_text("abcdef\nxx", size=1, overlap=0, mode="line", max_chunks=3)
+
+
+def test_split_text_counts_merged_chunks_against_limit():
+    with pytest.raises(ValueError, match="块数超过 2"):
+        split_text("aaa\nbbb\nccc", size=3, overlap=0, mode="line", max_chunks=2)
+
+    assert len(split_text("aaa\nbbb\nccc", size=3, overlap=0, mode="line", max_chunks=3)) == 3
+
+
+def test_hard_split_reports_global_limit():
+    with pytest.raises(ValueError, match="块数超过 2"):
+        split_text("ab\nghijkl", size=2, overlap=0, mode="line", max_chunks=2)

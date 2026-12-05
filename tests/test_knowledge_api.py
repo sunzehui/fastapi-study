@@ -59,7 +59,7 @@ def test_upload_rejects_non_utf8_txt():
     )
 
     assert response.status_code == 400
-    assert "解析失败" in response.json()["detail"]
+    assert response.json()["detail"] == "解析失败：文件内容无法解析"
 
 
 def test_upload_rejects_broken_docx():
@@ -75,7 +75,8 @@ def test_upload_rejects_broken_docx():
     )
 
     assert response.status_code == 400
-    assert "解析失败" in response.json()["detail"]
+    assert response.json()["detail"] == "解析失败：文件内容无法解析"
+    assert "/" not in response.json()["detail"]
 
 
 def test_split_line_mode():
@@ -141,4 +142,23 @@ def test_split_rejects_too_many_chunks(monkeypatch):
     )
 
     assert response.status_code == 400
-    assert "块数" in response.json()["detail"]
+    detail = response.json()["detail"]
+    assert "块数" in detail
+    assert "3" in detail
+
+
+def test_split_rejects_amplified_request():
+    response = client.post(
+        "/api/knowledge/split",
+        json={
+            "text": "a" * 32000,
+            "mode": "fixed",
+            "size": 8000,
+            "overlap": 7999,
+        },
+    )
+
+    assert response.status_code == 400
+    detail = response.json()["detail"]
+    assert "块数" in detail
+    assert "10000" in detail
