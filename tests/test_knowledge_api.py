@@ -162,3 +162,33 @@ def test_split_rejects_amplified_request():
     detail = response.json()["detail"]
     assert "块数" in detail
     assert "10000" in detail
+
+
+def test_split_allows_long_whitespace_tail():
+    response = client.post(
+        "/api/knowledge/split",
+        json={
+            "text": "x" * 100 + " " * 1_000_050,
+            "mode": "line",
+            "size": 100,
+            "overlap": 0,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["chunk_count"] == 1
+
+
+def test_split_rejects_expensive_windows():
+    response = client.post(
+        "/api/knowledge/split",
+        json={
+            "text": "x" + " " * 99_999,
+            "mode": "line",
+            "size": 8000,
+            "overlap": 7999,
+        },
+    )
+
+    assert response.status_code == 400
+    assert "代价" in response.json()["detail"]

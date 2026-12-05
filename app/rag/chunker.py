@@ -6,6 +6,9 @@ from ..core.config import config
 Mode = Literal["fixed", "line", "paragraph"]
 _MODES = set(get_args(Mode))
 
+# 单个超长单元硬切时，窗口文本总量超过此值直接拒绝，避免为大量空白窗口做无谓切片
+_MAX_WINDOW_COPY_CHARS = 50_000_000
+
 
 def split_text(
     text: str,
@@ -141,6 +144,9 @@ def _split_by_units(
             if current:
                 add(current)
                 current = []
+            raw = _fixed_chunk_count(len(unit), size, overlap)
+            if max_chunks is not None and raw * size > _MAX_WINDOW_COPY_CHARS:
+                raise ValueError("切分代价过高，请增大 Chunk Size 或减小 Chunk Overlap")
             remaining = None if max_chunks is None else max_chunks - total
             if remaining is not None and (
                 _count_nonblank_windows(unit, size, overlap, remaining) > remaining

@@ -273,3 +273,18 @@ def test_separator_mode_ignores_blank_windows_for_limit():
     ]
     with pytest.raises(ValueError, match="块数超过 2"):
         split_text("   abc", size=1, overlap=0, mode="line", max_chunks=2)
+
+
+def test_separator_mode_allows_long_whitespace_tail():
+    text = "x" * 100 + " " * 1_000_050
+
+    chunks = split_text(text, size=100, overlap=0, mode="line", max_chunks=10000)
+
+    assert chunks == ["x" * 100]
+
+
+def test_separator_mode_rejects_expensive_windows():
+    with pytest.raises(ValueError, match="代价"):
+        split_text(
+            "x" + " " * 99_999, size=8000, overlap=7999, mode="line", max_chunks=10000
+        )
