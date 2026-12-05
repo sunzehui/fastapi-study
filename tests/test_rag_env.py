@@ -1,3 +1,6 @@
+import tempfile
+from pathlib import Path
+
 import pytest
 from docx import Document
 from qdrant_client import QdrantClient
@@ -183,8 +186,53 @@ def test_parse_bytes_txt():
     data = "第一行\n第二行".encode("utf-8")
 
     assert parse_bytes("note.txt", data) == "第一行\n第二行"
+    assert parse_bytes("NOTE.TXT", data) == "第一行\n第二行"
 
 
 def test_parse_bytes_rejects_unsupported_suffix():
     with pytest.raises(ValueError):
         parse_bytes("note.csv", b"a,b")
+
+
+def test_parse_docx_skips_empty_paragraphs(tmp_path):
+    path = tmp_path / "b.docx"
+    document = Document()
+    document.add_paragraph("第一段")
+    document.add_paragraph("   ")
+    document.add_paragraph("第二段")
+    document.save(path)
+
+    assert parse_document(path) == "第一段\n\n第二段"
+
+
+def test_parse_bytes_unsupported_suffix_creates_no_temp_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+    with pytest.raises(ValueError):
+        parse_bytes("note.csv", b"x")
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_parse_bytes_removes_temp_file_when_write_fails(tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+    with pytest.raises(TypeError):
+        parse_bytes("note.txt", "not bytes")
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_parse_bytes_removes_temp_file_when_parsing_fails(tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+    def boom(path):
+        assert Path(path).exists()
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("app.rag.parsers.parse_document", boom)
+
+    with pytest.raises(RuntimeError):
+        parse_bytes("note.txt", b"data")
+
+    assert list(tmp_path.iterdir()) == []

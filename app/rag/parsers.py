@@ -1,3 +1,4 @@
+import contextlib
 import tempfile
 from pathlib import Path
 
@@ -33,10 +34,12 @@ def parse_bytes(filename: str, data: bytes) -> str:
     if suffix not in SUPPORTED_SUFFIXES:
         raise ValueError(f"不支持的文件类型：{suffix or '(无后缀)'}")
 
-    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as temp:
-        temp.write(data)
-        temp_path = Path(temp.name)
+    temp = tempfile.NamedTemporaryFile(suffix=suffix, delete=False)
+    temp_path = Path(temp.name)
     try:
+        with temp:
+            temp.write(data)
         return parse_document(temp_path)
     finally:
-        temp_path.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            temp_path.unlink()
