@@ -1,16 +1,16 @@
 # RAG 环境骨架
 
-日期：2026-12-04
-状态：环境已就绪，完整 ingest/retrieve/answer 流程待实现
+日期：2026-12-04（2026-12-05 更新知识库预览）
+状态：上传解析与切分接口、知识库预览页已就绪；完整 ingest/retrieve/answer 流程待实现
 
 ## 范围
 
-本次只搭环境，不接入聊天、不加接口和页面，也不实现完整链路。
+已补齐上传解析、切分与知识库预览页；向量化与写入 Qdrant 仍为模拟，完整链路待实现。
 
 | 环节 | 实现情况 |
 | --- | --- |
 | 文档解析 PDF / Word / TXT / Markdown | 可用：`app/rag/parsers.py` |
-| 文本切分 Chunk Size / Overlap | 可用：`app/rag/chunker.py` |
+| 文本切分 Chunk Size / Overlap | 可用：固定长度 / 按换行 / 按段落，`app/rag/chunker.py` |
 | Embedding 文本向量化 | 可用：`app/rag/embedding.py`（本地 fastembed） |
 | 向量数据库 Qdrant | 可用：`app/rag/store.py`（嵌入式本地库） |
 | 相似度检索 Similarity Search | 可用：`store.search()` |
@@ -48,7 +48,7 @@
 app/rag/
   __init__.py
   parsers.py     parse_document(path) -> str          支持 .txt/.md/.markdown/.pdf/.docx
-  chunker.py     split_text(text, size, overlap)      字符窗口 + 重叠，overlap 必须 < size
+  chunker.py     split_text(text, *, size, overlap, mode, max_chunks)   fixed / line / paragraph
   embedding.py   get_embedder() / embed_texts() / embed_query()  懒加载 singleton
   store.py       get_client() / ensure_collection() / upsert() / search()
   pipeline.py    ingest_file() / retrieve() / answer()  占位，docstring 写了实现步骤
@@ -77,8 +77,18 @@ HF_ENDPOINT=https://hf-mirror.com uv run python scripts/rag_env_check.py
 
 - 嵌入式 Qdrant 同一路径同一时间只允许一个进程打开；跑自检脚本前先停掉占用 `.qdrant/` 的服务。
 - 本地模式适合学习与单机实验；多进程/多实例部署时改为 Qdrant 服务端，只换 `get_client()` 的构造方式。
-- 切分按字符窗口，不保证句子边界；需要更精细切分时替换 `split_text()` 的实现即可。
+- 切分支持三种模式：`fixed` 字符窗口；`line` 按 `\n` 拆行；`paragraph` 按空行拆段。后两者先把相邻行/段合并到 Chunk Size 以内，单个行/段超长时再按字符窗口切分。
+- 分隔符模式的 Overlap 按完整行/段回带，不把行/段切半；能装进预算的尾部单元才会重复。
 - 当前网关没有 embedding 通道，因此不能复用 `.env` 里的 `BASE_URL` 做向量化。
+
+## 知识库预览接口
+
+知识库页的上传解析与切分已接真实后端；向量化与写入 Qdrant 仍为模拟。
+
+| 接口 | 说明 |
+| --- | --- |
+| `POST /api/knowledge/upload` | multipart 上传，返回 `{name, chars, text}`；上限 10MB，支持 txt/md/pdf/docx |
+| `POST /api/knowledge/split` | `{text, mode, size, overlap}`，返回块列表 `{index, chars, text}`；单次最多 10000 块 |
 
 ## 下一步
 
