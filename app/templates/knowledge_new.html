@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>新建知识库 · FastAPI Study</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='/knowledge.css') }}">
+</head>
+<body>
+  <div class="kb">
+    <header class="kb-header">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <h1>新建知识库</h1>
+        <span class="badge">创建并进入</span>
+      </div>
+      <nav class="kb-nav" aria-label="页面导航">
+        <a href="/">对话</a>
+        <a href="/admin">调用日志</a>
+        <a href="/knowledge">知识库</a>
+      </nav>
+    </header>
+
+    <p class="demo-note">
+      知识库名称即 Qdrant 集合名；创建后直接进入该库的编辑页面，可继续上传文档并入库。
+    </p>
+
+    <div id="knowledge-page" data-page="new">
+      <section class="panel" aria-labelledby="new-title">
+        <div class="queue-head">
+          <h2 id="new-title">新建知识库</h2>
+          <div class="panel-actions">
+            <a class="ghost link-button" href="/knowledge">返回列表</a>
+          </div>
+        </div>
+
+        <form id="create-base-form" class="create-base-form" novalidate>
+          <label class="wizard-label" for="base-name">知识库名称</label>
+          <div class="base-name-row">
+            <input id="base-name" class="base-name" type="text" maxlength="32" placeholder="例如：产品文档" autocomplete="off">
+            <button id="base-create" class="primary" type="submit">创建并进入</button>
+          </div>
+          <p class="param-hint">1–32 个字符，不能包含 / 或控制字符；允许中文、空格和点号。</p>
+          <p id="base-status" class="sr-only" role="status" aria-live="polite"></p>
+          <p id="base-error" class="field-error" role="alert" hidden></p>
+        </form>
+      </section>
+    </div>
+  </div>
+  <script src="{{ url_for('static', path='/knowledge.js') }}" defer></script>
+</body>
+</html>

@@ -1,5 +1,8 @@
 from pathlib import Path
 
+from .embedding import embed_query
+from .store import ensure_collection, search
+
 
 def ingest_file(path: str | Path) -> int:
     """占位：把文件灌入知识库，返回写入的块数。
@@ -14,15 +17,32 @@ def ingest_file(path: str | Path) -> int:
     raise NotImplementedError("RAG ingest 尚未实现")
 
 
-def retrieve(question: str, *, top_k: int | None = None) -> list[dict]:
-    """占位：按问题检索相关块。
+def retrieve(
+    question: str,
+    *,
+    top_k: int | None = None,
+    collection: str | None = None,
+) -> list[dict]:
+    """把问题向量化后检索最相似的知识块。
 
-    实现步骤：
-    1. embed_query(question)
-    2. store.search(vector, limit=top_k)
-    3. 把 ScoredPoint 转成 {"text": ..., "source": ..., "score": ...}
+    空问题直接返回空列表；top_k 缺省时由 store 使用 config.rag_top_k；
+    collection 缺省时作用于 config.rag_collection。
+    返回 [{"text", "source", "score"}]，payload 缺字段时用空字符串兜底。
     """
-    raise NotImplementedError("RAG 检索尚未实现")
+    if top_k is not None and top_k <= 0:
+        raise ValueError("top_k 必须大于 0")
+    if not question.strip():
+        return []
+    ensure_collection(collection=collection)
+    vector = embed_query(question)
+    return [
+        {
+            "text": (hit.payload or {}).get("text", ""),
+            "source": (hit.payload or {}).get("source", ""),
+            "score": float(hit.score),
+        }
+        for hit in search(vector, limit=top_k, collection=collection)
+    ]
 
 
 def answer(question: str, *, top_k: int | None = None) -> str:

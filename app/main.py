@@ -46,3 +46,15 @@ def admin_page(request: Request):
 @app.get("/knowledge")
 def knowledge_page(request: Request):
     return templates.TemplateResponse(request, "knowledge.html")
+
+
+@app.get("/knowledge/new")
+def knowledge_new_page(request: Request):
+    return templates.TemplateResponse(request, "knowledge_new.html")
+
+
+@app.get("/knowledge/base/{name}")
+def knowledge_base_page(request: Request, name: str):
+    return templates.TemplateResponse(
+        request, "knowledge_base.html", {"base": name}
+    )

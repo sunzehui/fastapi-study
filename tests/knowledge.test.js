@@ -9,6 +9,23 @@ const {
   isChunkMode,
   validateChunkParams,
   buildSplitBody,
+  buildEmbedBody,
+  buildIngestBody,
+  MAX_EMBED_CHUNKS,
+  MAX_SEARCH_TOP_K,
+  buildSearchBody,
+  validateSearchInput,
+  ITEM_PAGE_SIZE,
+  buildItemsQuery,
+  MAX_BASE_NAME_LEN,
+  buildBasePath,
+  buildItemPath,
+  buildBasePagePath,
+  clampStep,
+  validateBaseName,
+  baseLabel,
+  baseDeleteConfirmText,
+  clearConfirmText,
   formatBytes,
   readError,
 } = require("../app/static/knowledge.js");
@@ -65,6 +82,130 @@ test("切分请求体只带后端需要的字段", () => {
     size: 800,
     overlap: 100,
   });
+});
+
+test("向量化请求体带来源与块", () => {
+  const chunks = [{ index: 0, chars: 2, text: "ab" }];
+
+  assert.deepStrictEqual(buildEmbedBody("note.txt", chunks), {
+    source: "note.txt",
+    chunks,
+  });
+});
+
+test("向量化块数上限与后端一致", () => {
+  assert.strictEqual(MAX_EMBED_CHUNKS, 500);
+});
+
+test("入库请求体带来源与向量点", () => {
+  const points = [{ id: 0, vector: [0.5, 0.5], payload: { text: "ab" } }];
+
+  assert.deepStrictEqual(buildIngestBody("note.txt", points), {
+    source: "note.txt",
+    points,
+  });
+});
+
+test("检索请求体使用后端字段 top_k", () => {
+  assert.deepStrictEqual(buildSearchBody("为什么选 FastAPI", 5), {
+    question: "为什么选 FastAPI",
+    top_k: 5,
+  });
+});
+
+test("检索参数校验", () => {
+  assert.strictEqual(validateSearchInput("问题", 1), null);
+  assert.strictEqual(validateSearchInput("问题", 20), null);
+  assert.match(validateSearchInput("", 5), /问题/);
+  assert.match(validateSearchInput("   ", 5), /问题/);
+  assert.match(validateSearchInput("问题", 0), /1/);
+  assert.match(validateSearchInput("问题", 21), /20/);
+  assert.match(validateSearchInput("问题", 1.5), /整数/);
+  assert.match(validateSearchInput("问题", Number.NaN), /整数/);
+});
+
+test("检索 top_k 上限与后端一致", () => {
+  assert.strictEqual(MAX_SEARCH_TOP_K, 20);
+});
+
+test("知识条目每页条数与后端默认一致", () => {
+  assert.strictEqual(ITEM_PAGE_SIZE, 20);
+});
+
+test("知识条目查询串带 limit 与可选 offset", () => {
+  assert.strictEqual(buildItemsQuery(20, null), "?limit=20");
+  assert.strictEqual(buildItemsQuery(20, ""), "?limit=20");
+  assert.strictEqual(buildItemsQuery(20, "uuid-2"), "?limit=20&offset=uuid-2");
+  assert.strictEqual(
+    buildItemsQuery(20, "a b"),
+    "?limit=20&offset=a+b"
+  );
+});
+
+test("清空确认文案带总数", () => {
+  assert.strictEqual(
+    clearConfirmText(25),
+    "确定清空知识库中全部 25 块？此操作不可撤销。"
+  );
+  assert.strictEqual(
+    clearConfirmText(1),
+    "确定清空知识库中全部 1 块？此操作不可撤销。"
+  );
+});
+
+test("知识库名称上限与后端一致", () => {
+  assert.strictEqual(MAX_BASE_NAME_LEN, 32);
+});
+
+test("知识库路径按段编码名称", () => {
+  assert.strictEqual(
+    buildBasePath("产品 库"),
+    "/api/knowledge/bases/%E4%BA%A7%E5%93%81%20%E5%BA%93"
+  );
+  const uuid = "8f14e45f-ceea-467f-a62e-0b8f0e5f9a11";
+  assert.strictEqual(
+    buildItemPath("产品 库", uuid),
+    `/api/knowledge/bases/%E4%BA%A7%E5%93%81%20%E5%BA%93/items/${uuid}`
+  );
+  assert.strictEqual(
+    buildItemPath("a b", "x/y"),
+    "/api/knowledge/bases/a%20b/items/x%2Fy"
+  );
+});
+
+test("知识库详情页面路径按段编码名称", () => {
+  assert.strictEqual(
+    buildBasePagePath("产品 库"),
+    "/knowledge/base/%E4%BA%A7%E5%93%81%20%E5%BA%93"
+  );
+  assert.strictEqual(buildBasePagePath("a.b"), "/knowledge/base/a.b");
+});
+
+test("步骤序号限制在有效范围内", () => {
+  assert.strictEqual(clampStep(1, 4), 1);
+  assert.strictEqual(clampStep(3, 4), 3);
+  assert.strictEqual(clampStep(4, 4), 4);
+  assert.strictEqual(clampStep(0, 4), 1);
+  assert.strictEqual(clampStep(-2, 4), 1);
+  assert.strictEqual(clampStep(9, 4), 4);
+});
+
+test("知识库名称校验", () => {
+  assert.strictEqual(validateBaseName("产品文档"), null);
+  assert.strictEqual(validateBaseName("  知识 库.v1  "), null);
+  assert.match(validateBaseName("   "), /不能为空/);
+  assert.match(validateBaseName("x".repeat(33)), /32/);
+  assert.match(validateBaseName("a/b"), /不能包含 \//);
+  assert.match(validateBaseName("a\u0000b"), /控制字符/);
+  assert.match(validateBaseName("a\u007fb"), /控制字符/);
+});
+
+test("知识库选项与删除确认文案", () => {
+  assert.strictEqual(baseLabel({ name: "产品库", count: 3 }), "产品库（3 块）");
+  assert.strictEqual(
+    baseDeleteConfirmText("产品库", 3),
+    "确定删除知识库「产品库」？其中 3 块将一并删除，不可撤销。"
+  );
 });
 
 test("文件大小格式化", () => {

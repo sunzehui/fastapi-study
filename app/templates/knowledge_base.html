@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ base }} · 知识库 · FastAPI Study</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='/knowledge.css') }}">
+</head>
+<body>
+  <div class="kb">
+    <header class="kb-header">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <h1>知识库</h1>
+        <span class="badge">编辑 · 真实解析</span>
+      </div>
+      <nav class="kb-nav" aria-label="页面导航">
+        <a href="/">对话</a>
+        <a href="/admin">调用日志</a>
+        <a href="/knowledge">知识库</a>
+      </nav>
+    </header>
+
+    <p class="demo-note">
+      当前知识库：<strong>{{ base }}</strong>。上传解析、切分、向量化、写入 Qdrant 与检索由后端真实执行。
+    </p>
+
+    <div id="knowledge-page" data-page="detail" data-base="{{ base }}">
+      <section class="panel" aria-labelledby="base-title">
+        <div class="queue-head">
+          <div>
+            <h2 id="base-title">{{ base }}</h2>
+            <p id="base-meta" class="param-hint" hidden></p>
+          </div>
+          <div class="panel-actions">
+            <a class="ghost link-button" href="/knowledge">返回知识库列表</a>
+            <button id="base-delete" class="ghost danger" type="button" disabled>删除当前库</button>
+          </div>
+        </div>
+        <p id="base-status" class="sr-only" role="status" aria-live="polite"></p>
+        <p id="base-error" class="field-error" role="alert" hidden></p>
+      </section>
+
+      <section class="panel kb-steps-bar" aria-label="编辑步骤">
+        <ol id="edit-steps" class="wizard-steps" aria-label="编辑步骤">
+          <li class="wizard-step is-current" data-step="1">
+            <button class="wizard-step-btn" type="button" data-step-button="1" aria-current="step">
+              <span class="wizard-step-num" aria-hidden="true">1</span>选择文档
+            </button>
+          </li>
+          <li class="wizard-step" data-step="2">
+            <button class="wizard-step-btn" type="button" data-step-button="2">
+              <span class="wizard-step-num" aria-hidden="true">2</span>切分参数
+            </button>
+          </li>
+          <li class="wizard-step" data-step="3">
+            <button class="wizard-step-btn" type="button" data-step-button="3">
+              <span class="wizard-step-num" aria-hidden="true">3</span>预览入库
+            </button>
+          </li>
+          <li class="wizard-step" data-step="4">
+            <button class="wizard-step-btn" type="button" data-step-button="4">
+              <span class="wizard-step-num" aria-hidden="true">4</span>检索与条目
+            </button>
+          </li>
+        </ol>
+      </section>
+
+      <div class="edit-step" data-step-panel="1">
+        <section class="panel" aria-labelledby="upload-title">
+          <h2 id="upload-title">选择文档</h2>
+          <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-describedby="drop-hint">
+            <input id="file-input" type="file" accept=".pdf,.docx,.txt,.md,.markdown" multiple hidden>
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"
+                    stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <p class="drop-title">拖拽文件到这里，或点击选择</p>
+            <p id="drop-hint" class="drop-hint">支持 PDF、Word、TXT、Markdown，可多选</p>
+          </div>
+          <p id="file-error" class="field-error" role="alert" hidden></p>
+        </section>
+
+        <section class="panel" aria-labelledby="queue-title">
+          <div class="queue-head">
+            <h2 id="queue-title">已上传文件</h2>
+            <button id="clear" class="ghost" type="button" hidden>清空</button>
+          </div>
+          <p id="queue-empty" class="empty">还没有上传文件</p>
+          <p id="queue-status" class="sr-only" role="status" aria-live="polite"></p>
+          <ul id="queue" class="queue" role="list"></ul>
+        </section>
+      </div>
+
+      <div class="edit-step" data-step-panel="2" hidden>
+        <section class="panel" aria-labelledby="params-title">
+          <h2 id="params-title">切分参数</h2>
+          <div class="params">
+            <label for="chunk-mode">切分方式
+              <select id="chunk-mode">
+                <option value="fixed">固定长度</option>
+                <option value="line">按换行</option>
+                <option value="paragraph">按段落</option>
+              </select>
+            </label>
+            <label for="chunk-size">Chunk Size
+              <input id="chunk-size" type="number" min="1" max="8000" step="1" value="800" inputmode="numeric">
+            </label>
+            <label for="chunk-overlap">Chunk Overlap
+              <input id="chunk-overlap" type="number" min="0" step="1" value="100" inputmode="numeric">
+            </label>
+          </div>
+          <p id="param-error" class="field-error" role="alert" hidden></p>
+          <p class="param-hint">分隔符模式先按行/段切开，再合并到 Chunk Size 以内；Overlap 按完整行/段回带。</p>
+        </section>
+      </div>
+
+      <div class="edit-step" data-step-panel="3" hidden>
+        <section class="panel" aria-labelledby="preview-title">
+          <div class="queue-head">
+            <h2 id="preview-title">预览</h2>
+            <button id="resplit" class="ghost" type="button" hidden>重新切分</button>
+          </div>
+          <p id="preview-empty" class="empty">还没有上传文件</p>
+          <div id="preview" class="preview" hidden>
+            <div class="preview-head">
+              <span id="preview-name" class="file-name"></span>
+              <span id="preview-stats" class="file-size"></span>
+              <span id="preview-mode" class="badge"></span>
+            </div>
+            <p id="preview-status" class="param-hint" role="status" hidden></p>
+            <p id="preview-error" class="field-error" role="alert" hidden></p>
+            <div id="preview-body" class="preview-body">
+              <div class="preview-col">
+                <h3>解析原文</h3>
+                <pre id="preview-text" class="preview-text" tabindex="0" role="region" aria-label="解析原文"></pre>
+                <p id="preview-note" class="param-hint" hidden></p>
+              </div>
+              <div class="preview-col">
+                <h3>切分结果</h3>
+                <ol id="chunk-list" class="chunk-list" tabindex="0" role="list" aria-label="切分结果"></ol>
+                <p id="chunk-note" class="param-hint" hidden></p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel run" aria-labelledby="run-title">
+          <h2 id="run-title" class="sr-only">执行入库</h2>
+          <button id="run" class="primary" type="button" disabled>开始入库</button>
+          <dl id="summary" class="summary" hidden>
+            <div><dt>文档</dt><dd id="stat-files">0</dd></div>
+            <div><dt>块数</dt><dd id="stat-chunks">0</dd></div>
+            <div><dt>向量维度</dt><dd>512</dd></div>
+            <div><dt>集合</dt><dd id="summary-collection">{{ base }}</dd></div>
+          </dl>
+          <p id="summary-note" class="param-hint" hidden></p>
+        </section>
+      </div>
+
+      <div class="edit-step" data-step-panel="4" hidden>
+        <section class="panel" aria-labelledby="search-title">
+          <h2 id="search-title">检索</h2>
+          <form id="search-form" class="search-form">
+            <label class="search-question" for="search-question">问题
+              <input id="search-question" type="text" autocomplete="off" placeholder="例如：FastAPI 是什么？">
+            </label>
+            <label class="search-topk" for="search-top-k">Top K
+              <input id="search-top-k" type="number" min="1" max="20" step="1" value="5" inputmode="numeric">
+            </label>
+            <button id="search-submit" class="primary" type="submit">检索</button>
+          </form>
+          <p id="search-error" class="field-error" role="alert" hidden></p>
+          <p id="search-status" class="param-hint" role="status" aria-live="polite" hidden></p>
+          <p id="search-empty" class="empty" hidden>没有命中的知识块</p>
+          <ol id="search-results" class="search-results" role="list" aria-label="检索结果" tabindex="0" hidden></ol>
+        </section>
+
+        <section class="panel" aria-labelledby="items-title">
+          <div class="queue-head">
+            <h2 id="items-title">知识条目</h2>
+            <div class="panel-actions">
+              <button id="items-refresh" class="ghost" type="button">刷新</button>
+              <button id="items-clear" class="ghost danger" type="button">清空全部</button>
+            </div>
+          </div>
+          <p id="items-meta" class="param-hint" hidden></p>
+          <p id="items-status" class="sr-only" role="status" aria-live="polite"></p>
+          <p id="items-error" class="field-error" role="alert" hidden></p>
+          <p id="items-empty" class="empty" hidden>知识库还是空的</p>
+          <ol id="items-list" class="search-results" role="list" aria-label="知识条目" tabindex="0" hidden></ol>
+          <button id="items-more" class="ghost" type="button" hidden>加载更多</button>
+        </section>
+      </div>
+
+      <div class="step-nav">
+        <button id="step-prev" class="ghost" type="button" hidden>上一步</button>
+        <button id="step-next" class="primary" type="button">下一步</button>
+      </div>
+    </div>
+  </div>
+  <script src="{{ url_for('static', path='/knowledge.js') }}" defer></script>
+</body>
+</html>

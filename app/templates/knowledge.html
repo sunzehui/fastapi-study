@@ -12,7 +12,7 @@
       <div class="brand">
         <span class="brand-dot" aria-hidden="true"></span>
         <h1>知识库</h1>
-        <span class="badge">预览 · 真实解析</span>
+        <span class="badge">所有集合</span>
       </div>
       <nav class="kb-nav" aria-label="页面导航">
         <a href="/">对话</a>
@@ -21,94 +21,29 @@
     </header>
 
     <p class="demo-note">
-      上传解析与切分由后端真实执行；向量化与写入 Qdrant 仍为模拟。
+      每个知识库对应一个 Qdrant 集合；点击卡片进入该库上传、检索与管理条目。
     </p>
 
-    <section class="panel" aria-labelledby="upload-title">
-      <h2 id="upload-title">1 · 选择文档</h2>
-      <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-describedby="drop-hint">
-        <input id="file-input" type="file" accept=".pdf,.docx,.txt,.md,.markdown" multiple hidden>
-        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"
-                stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-        <p class="drop-title">拖拽文件到这里，或点击选择</p>
-        <p id="drop-hint" class="drop-hint">支持 PDF、Word、TXT、Markdown，可多选</p>
-      </div>
-      <p id="file-error" class="field-error" role="alert" hidden></p>
-    </section>
-
-    <section class="panel" aria-labelledby="params-title">
-      <h2 id="params-title">2 · 切分参数</h2>
-      <div class="params">
-        <label for="chunk-mode">切分方式
-          <select id="chunk-mode">
-            <option value="fixed">固定长度</option>
-            <option value="line">按换行</option>
-            <option value="paragraph">按段落</option>
-          </select>
-        </label>
-        <label for="chunk-size">Chunk Size
-          <input id="chunk-size" type="number" min="1" max="8000" step="1" value="800" inputmode="numeric">
-        </label>
-        <label for="chunk-overlap">Chunk Overlap
-          <input id="chunk-overlap" type="number" min="0" step="1" value="100" inputmode="numeric">
-        </label>
-      </div>
-      <p id="param-error" class="field-error" role="alert" hidden></p>
-      <p class="param-hint">分隔符模式先按行/段切开，再合并到 Chunk Size 以内；Overlap 按完整行/段回带。</p>
-    </section>
-
-    <section class="panel" aria-labelledby="queue-title">
-      <div class="queue-head">
-        <h2 id="queue-title">3 · 待入库文件</h2>
-        <button id="clear" class="ghost" type="button" hidden>清空</button>
-      </div>
-      <p id="queue-empty" class="empty">还没有选择文件</p>
-      <p id="queue-status" class="sr-only" role="status" aria-live="polite"></p>
-      <ul id="queue" class="queue" role="list"></ul>
-    </section>
-
-    <section class="panel" aria-labelledby="preview-title">
-      <div class="queue-head">
-        <h2 id="preview-title">4 · 预览</h2>
-        <button id="resplit" class="ghost" type="button" hidden>重新切分</button>
-      </div>
-      <p id="preview-empty" class="empty">还没有选择文件</p>
-      <div id="preview" class="preview" hidden>
-        <div class="preview-head">
-          <span id="preview-name" class="file-name"></span>
-          <span id="preview-stats" class="file-size"></span>
-          <span id="preview-mode" class="badge"></span>
-        </div>
-        <p id="preview-status" class="param-hint" role="status" hidden></p>
-        <p id="preview-error" class="field-error" role="alert" hidden></p>
-        <div id="preview-body" class="preview-body">
-          <div class="preview-col">
-            <h3>解析原文</h3>
-            <pre id="preview-text" class="preview-text" tabindex="0" role="region" aria-label="解析原文"></pre>
-            <p id="preview-note" class="param-hint" hidden></p>
-          </div>
-          <div class="preview-col">
-            <h3>切分结果</h3>
-            <ol id="chunk-list" class="chunk-list" tabindex="0" role="list" aria-label="切分结果"></ol>
-            <p id="chunk-note" class="param-hint" hidden></p>
+    <div id="knowledge-page" data-page="list">
+      <section class="panel" aria-labelledby="bases-title">
+        <div class="queue-head">
+          <h2 id="bases-title">全部知识库</h2>
+          <div class="panel-actions">
+            <a class="primary link-button" href="/knowledge/new">新建知识库</a>
           </div>
         </div>
-      </div>
-    </section>
+        <p id="bases-loading" class="empty">正在加载知识库…</p>
+        <p id="bases-meta" class="param-hint" hidden></p>
+        <p id="bases-error" class="field-error" role="alert" hidden></p>
 
-    <section class="panel run" aria-labelledby="run-title">
-      <h2 id="run-title" class="sr-only">执行入库</h2>
-      <button id="run" class="primary" type="button" disabled>开始入库</button>
-      <dl id="summary" class="summary" hidden>
-        <div><dt>文档</dt><dd id="stat-files">0</dd></div>
-        <div><dt>块数</dt><dd id="stat-chunks">0</dd></div>
-        <div><dt>向量维度</dt><dd>512</dd></div>
-        <div><dt>集合</dt><dd>knowledge</dd></div>
-      </dl>
-      <p id="summary-note" class="param-hint" hidden></p>
-    </section>
+        <ul id="base-list" class="base-list" role="list" aria-label="所有知识库" hidden></ul>
+        <div id="base-empty" class="base-empty" hidden>
+          <p class="base-empty-title">还没有知识库集合</p>
+          <p class="param-hint">创建一个知识库后，就可以上传文档并入库。</p>
+          <a class="primary link-button" href="/knowledge/new">创建知识库</a>
+        </div>
+      </section>
+    </div>
   </div>
   <script src="{{ url_for('static', path='/knowledge.js') }}" defer></script>
 </body>

@@ -12,6 +12,10 @@
   const TEXT_DISPLAY_LIMIT = 100000;
   const CHUNK_DISPLAY_LIMIT = 200;
   const MAX_CHUNK_SIZE = 8000;
+  const MAX_EMBED_CHUNKS = 500;
+  const MAX_SEARCH_TOP_K = 20;
+  const ITEM_PAGE_SIZE = 20;
+  const MAX_BASE_NAME_LEN = 32;
   const MODE_LABELS = {
     fixed: "固定长度",
     line: "按换行",
@@ -56,6 +60,78 @@
     };
   }
 
+  function buildEmbedBody(source, chunks) {
+    return { source, chunks };
+  }
+
+  function buildIngestBody(source, points) {
+    return { source, points };
+  }
+
+  function buildSearchBody(question, topK) {
+    return { question, top_k: topK };
+  }
+
+  function validateSearchInput(question, topK) {
+    if (!String(question).trim()) {
+      return "请输入检索问题";
+    }
+    if (!Number.isInteger(topK) || topK < 1 || topK > MAX_SEARCH_TOP_K) {
+      return `Top K 必须是 1–${MAX_SEARCH_TOP_K} 的整数`;
+    }
+    return null;
+  }
+
+  function buildItemsQuery(limit, offset) {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (offset != null && offset !== "") {
+      params.set("offset", String(offset));
+    }
+    return `?${params.toString()}`;
+  }
+
+  function clearConfirmText(total) {
+    return `确定清空知识库中全部 ${total} 块？此操作不可撤销。`;
+  }
+
+  function buildBasePath(name) {
+    return `/api/knowledge/bases/${encodeURIComponent(String(name))}`;
+  }
+
+  function buildItemPath(name, id) {
+    return `${buildBasePath(name)}/items/${encodeURIComponent(String(id))}`;
+  }
+
+  function validateBaseName(name) {
+    const value = String(name).trim();
+    if (!value) return "知识库名称不能为空";
+    if (value.length > MAX_BASE_NAME_LEN) {
+      return `知识库名称不能超过 ${MAX_BASE_NAME_LEN} 个字符`;
+    }
+    if (value.includes("/")) return "知识库名称不能包含 /";
+    for (const char of value) {
+      const code = char.codePointAt(0);
+      if (code < 32 || code === 127) return "知识库名称不能包含控制字符";
+    }
+    return null;
+  }
+
+  function baseLabel(base) {
+    return `${base.name}（${base.count} 块）`;
+  }
+
+  function baseDeleteConfirmText(name, count) {
+    return `确定删除知识库「${name}」？其中 ${count} 块将一并删除，不可撤销。`;
+  }
+
+  function buildBasePagePath(name) {
+    return `/knowledge/base/${encodeURIComponent(String(name))}`;
+  }
+
+  function clampStep(step, total) {
+    return Math.min(Math.max(1, step), total);
+  }
+
   function formatBytes(bytes) {
     const value = Number(bytes);
     if (!Number.isFinite(value) || value < 0) return "—";
@@ -93,7 +169,29 @@
     }
   }
 
-  function initPage(doc = root.document) {
+  async function requestBases() {
+    const response = await fetch("/api/knowledge/bases");
+    if (!response.ok) throw new Error(await readError(response));
+    return response.json();
+  }
+
+  async function requestCreateBase(name) {
+    const response = await fetch("/api/knowledge/bases", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    if (!response.ok) throw new Error(await readError(response));
+    return response.json();
+  }
+
+  async function requestDeleteBase(name) {
+    const response = await fetch(buildBasePath(name), { method: "DELETE" });
+    if (!response.ok) throw new Error(await readError(response));
+    return response.json();
+  }
+
+  function initDetailPage(doc = root.document, pageBase = "") {
     if (!doc) return;
 
     const dropzone = doc.getElementById("dropzone");
@@ -125,14 +223,68 @@
     const summaryNote = doc.getElementById("summary-note");
     const statFiles = doc.getElementById("stat-files");
     const statChunks = doc.getElementById("stat-chunks");
+    const searchForm = doc.getElementById("search-form");
+    const searchQuestion = doc.getElementById("search-question");
+    const searchTopK = doc.getElementById("search-top-k");
+    const searchSubmit = doc.getElementById("search-submit");
+    const searchError = doc.getElementById("search-error");
+    const searchStatus = doc.getElementById("search-status");
+    const searchEmpty = doc.getElementById("search-empty");
+    const searchResults = doc.getElementById("search-results");
+    const itemsRefresh = doc.getElementById("items-refresh");
+    const itemsClear = doc.getElementById("items-clear");
+    const itemsMeta = doc.getElementById("items-meta");
+    const itemsStatus = doc.getElementById("items-status");
+    const itemsError = doc.getElementById("items-error");
+    const itemsEmpty = doc.getElementById("items-empty");
+    const itemsList = doc.getElementById("items-list");
+    const itemsMore = doc.getElementById("items-more");
 
-    if (!dropzone || !input || !queue || !runButton || !modeInput) return;
+    const baseDelete = doc.getElementById("base-delete");
+    const baseMeta = doc.getElementById("base-meta");
+    const baseStatus = doc.getElementById("base-status");
+    const baseError = doc.getElementById("base-error");
+
+    const editSteps = doc.getElementById("edit-steps");
+    const stepPanels = Array.from(doc.querySelectorAll("[data-step-panel]"));
+    const stepButtons = editSteps
+      ? Array.from(editSteps.querySelectorAll("[data-step-button]"))
+      : [];
+    const stepPrev = doc.getElementById("step-prev");
+    const stepNext = doc.getElementById("step-next");
+
+    if (
+      !dropzone ||
+      !input ||
+      !queue ||
+      !runButton ||
+      !modeInput ||
+      !baseDelete ||
+      !baseError ||
+      !editSteps ||
+      stepPanels.length === 0 ||
+      !stepPrev ||
+      !stepNext
+    ) {
+      return;
+    }
 
     const state = {
       items: [],
       selectedId: null,
       running: false,
       uploading: 0,
+      searching: false,
+      itemsLoading: false,
+      itemsDeleting: false,
+      itemsNextOffset: null,
+      itemsTotal: 0,
+      itemsToken: 0,
+      bases: [],
+      baseName: null,
+      baseToken: 0,
+      step: 1,
+      visitedSteps: new Set(),
       token: 0,
     };
     let nextId = 1;
@@ -141,6 +293,36 @@
     function showError(element, message) {
       element.textContent = message || "";
       element.hidden = !message;
+    }
+
+    function showStep(next, { focus = false } = {}) {
+      const step = clampStep(next, stepPanels.length);
+      state.step = step;
+      state.visitedSteps.add(step);
+      stepPanels.forEach((panel) => {
+        panel.hidden = Number(panel.dataset.stepPanel) !== step;
+      });
+      stepButtons.forEach((button) => {
+        const number = Number(button.dataset.stepButton);
+        const item = button.closest(".wizard-step");
+        if (item) {
+          item.classList.toggle("is-current", number === step);
+          item.classList.toggle(
+            "is-visited",
+            number !== step && state.visitedSteps.has(number)
+          );
+        }
+        if (number === step) button.setAttribute("aria-current", "step");
+        else button.removeAttribute("aria-current");
+      });
+      stepPrev.hidden = step === 1;
+      stepNext.hidden = step === stepPanels.length;
+      if (focus) {
+        const target = stepButtons.find(
+          (button) => Number(button.dataset.stepButton) === step
+        );
+        if (target) target.focus();
+      }
     }
 
     function announce(message) {
@@ -152,7 +334,20 @@
     }
 
     function isReady(item) {
-      return item.status === "已解析" || item.status === "已入库";
+      return (
+        item.status === "已解析" ||
+        item.status === "已入库" ||
+        item.status === "向量化失败" ||
+        item.status === "入库失败"
+      );
+    }
+
+    function isFailed(item) {
+      return (
+        item.status === "解析失败" ||
+        item.status === "向量化失败" ||
+        item.status === "入库失败"
+      );
     }
 
     function selectedItem() {
@@ -178,19 +373,29 @@
       showError(paramError, error);
       const hasReady = state.items.some(isReady);
       const item = selectedItem();
+      const hasBase = Boolean(state.baseName);
       runButton.disabled =
-        state.running || state.uploading > 0 || !hasReady || Boolean(error);
+        state.running ||
+        state.uploading > 0 ||
+        !hasBase ||
+        !hasReady ||
+        Boolean(error);
+      baseDelete.disabled = state.running || state.uploading > 0 || !hasBase;
+      // 空态下检索表单整体禁用（spec「检索表单禁用」）
+      searchQuestion.disabled = state.searching || !hasBase;
+      searchTopK.disabled = state.searching || !hasBase;
+      searchSubmit.disabled = state.searching || !hasBase;
       clearButton.hidden =
         state.items.length === 0 || state.running || state.uploading > 0;
       dropzone.classList.toggle(
         "is-disabled",
-        state.running || state.uploading > 0
+        state.running || state.uploading > 0 || !hasBase
       );
       dropzone.setAttribute(
         "aria-disabled",
-        state.running || state.uploading > 0 ? "true" : "false"
+        state.running || state.uploading > 0 || !hasBase ? "true" : "false"
       );
-      input.disabled = state.running || state.uploading > 0;
+      input.disabled = state.running || state.uploading > 0 || !hasBase;
       sizeInput.disabled = state.running;
       overlapInput.disabled = state.running;
       modeInput.disabled = state.running;
@@ -221,7 +426,9 @@
       state.token += 1;
       if (!item) {
         showPreviewEmpty(
-          state.items.length ? "选择一个文件查看预览" : "还没有选择文件"
+          state.items.length
+            ? "在「选择文档」步骤点击文件查看预览"
+            : "还没有上传文件"
         );
         return;
       }
@@ -308,9 +515,9 @@
 
       const status = entry.querySelector(".file-status");
       status.textContent = item.status;
-      status.dataset.state = isReady(item)
+      status.dataset.state = isReady(item) && !isFailed(item)
         ? "done"
-        : item.status === "解析失败"
+        : isFailed(item)
           ? "error"
           : "pending";
       status.title = item.error || "";
@@ -400,6 +607,385 @@
       });
       if (!response.ok) throw new Error(await readError(response));
       return response.json();
+    }
+
+    async function requestEmbed(source, chunks) {
+      if (chunks.length > MAX_EMBED_CHUNKS) {
+        throw new Error(`块数超过 ${MAX_EMBED_CHUNKS}，无法向量化`);
+      }
+      const response = await fetch("/api/knowledge/embed", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildEmbedBody(source, chunks)),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      return response.json();
+    }
+
+    async function requestIngest(base, source, points) {
+      const response = await fetch(`${buildBasePath(base)}/ingest`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildIngestBody(source, points)),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      return response.json();
+    }
+
+    async function requestSearch(base, question, topK) {
+      const response = await fetch(`${buildBasePath(base)}/search`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildSearchBody(question, topK)),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      return response.json();
+    }
+
+    function clearSearchOutput() {
+      showError(searchError, "");
+      searchStatus.hidden = true;
+      searchStatus.textContent = "";
+      searchEmpty.hidden = true;
+      searchResults.hidden = true;
+      searchResults.replaceChildren();
+    }
+
+    function setSearching(flag) {
+      state.searching = flag;
+      const disabled = flag || !state.baseName;
+      searchQuestion.disabled = disabled;
+      searchTopK.disabled = disabled;
+      searchSubmit.disabled = disabled;
+      searchSubmit.textContent = flag ? "检索中…" : "检索";
+    }
+
+    function renderSearchResults(data) {
+      searchResults.replaceChildren();
+      if (data.hits.length === 0) {
+        searchEmpty.hidden = false;
+        return;
+      }
+      searchEmpty.hidden = true;
+      searchResults.hidden = false;
+
+      data.hits.forEach((hit, index) => {
+        const entry = doc.createElement("li");
+        entry.className = "search-hit";
+
+        const head = doc.createElement("div");
+        head.className = "hit-head";
+        const rank = doc.createElement("span");
+        rank.className = "hit-rank";
+        rank.textContent = `#${index + 1}`;
+        const score = doc.createElement("span");
+        score.className = "hit-score";
+        score.textContent = Number(hit.score).toFixed(4);
+        const source = doc.createElement("span");
+        source.className = "hit-source";
+        source.textContent = hit.source || "未知来源";
+        source.title = hit.source || "";
+        head.append(rank, score, source);
+
+        const text = doc.createElement("p");
+        text.className = "hit-text";
+        text.textContent = hit.text;
+
+        entry.append(head, text);
+        searchResults.append(entry);
+      });
+    }
+
+    async function runSearch() {
+      if (state.searching) return;
+      const base = state.baseName;
+      if (!base) {
+        clearSearchOutput();
+        showError(searchError, "请先创建或选择知识库");
+        return;
+      }
+      const baseToken = state.baseToken;
+      const question = searchQuestion.value;
+      const topK = Number(searchTopK.value);
+      const error = validateSearchInput(question, topK);
+      if (error) {
+        clearSearchOutput();
+        showError(searchError, error);
+        searchQuestion.focus();
+        return;
+      }
+
+      clearSearchOutput();
+      setSearching(true);
+      searchStatus.hidden = false;
+      searchStatus.textContent = "检索中…";
+      try {
+        const data = await requestSearch(base, question.trim(), topK);
+        if (baseToken !== state.baseToken) return;
+        searchStatus.textContent = `命中 ${data.count} 块`;
+        renderSearchResults(data);
+        announce(`检索完成：命中 ${data.count} 块`);
+      } catch (err) {
+        searchStatus.hidden = true;
+        showError(searchError, err.message);
+      } finally {
+        setSearching(false);
+      }
+    }
+
+    async function requestItems(base, limit, offset) {
+      const response = await fetch(
+        `${buildBasePath(base)}/items${buildItemsQuery(limit, offset)}`
+      );
+      if (!response.ok) throw new Error(await readError(response));
+      return response.json();
+    }
+
+    async function requestDeleteItem(base, id) {
+      const response = await fetch(buildItemPath(base, id), {
+        method: "DELETE",
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      return response.json();
+    }
+
+    async function requestClearItems(base) {
+      const response = await fetch(`${buildBasePath(base)}/items`, {
+        method: "DELETE",
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      return response.json();
+    }
+
+    function resetItemsView(message) {
+      // 作废正在进行的条目请求，否则 itemsLoading 早退会让新库永远不加载
+      state.itemsToken += 1;
+      state.itemsLoading = false;
+      state.itemsNextOffset = null;
+      state.itemsTotal = 0;
+      itemsList.replaceChildren();
+      itemsList.hidden = true;
+      itemsMeta.hidden = true;
+      itemsEmpty.hidden = false;
+      itemsEmpty.textContent = message || "知识库还是空的";
+      itemsStatus.textContent = "";
+      showError(itemsError, "");
+      updateItemsControls();
+    }
+
+    async function loadBaseInfo() {
+      try {
+        const data = await requestBases();
+        state.bases = data.bases;
+        const info = data.bases.find((base) => base.name === pageBase);
+        if (!info) throw new Error("知识库不存在");
+        showError(baseError, "");
+        baseMeta.hidden = false;
+        baseMeta.textContent = `共 ${info.count} 块`;
+        return true;
+      } catch (err) {
+        showError(baseError, err.message);
+        return false;
+      }
+    }
+
+    async function deleteBase() {
+      const base = state.baseName;
+      if (!base || state.itemsDeleting || state.running || state.uploading > 0) {
+        return;
+      }
+      const info = state.bases.find((item) => item.name === base);
+      const count = info ? info.count : state.itemsTotal;
+      if (!root.confirm(baseDeleteConfirmText(base, count))) return;
+
+      state.baseToken += 1;
+      try {
+        await requestDeleteBase(base);
+        state.baseName = null;
+        root.location.href = "/knowledge";
+      } catch (err) {
+        showError(baseError, err.message);
+      }
+    }
+
+    function updateItemsControls() {
+      const busy = state.itemsLoading || state.itemsDeleting;
+      itemsRefresh.disabled = busy;
+      itemsMore.disabled = busy;
+      itemsMore.hidden = busy || !state.itemsNextOffset;
+      if (itemsClear) itemsClear.disabled = busy || state.itemsTotal === 0;
+      itemsList.querySelectorAll(".item-delete").forEach((button) => {
+        button.disabled = busy;
+      });
+    }
+
+    function markSearchStale() {
+      if (!searchStatus) return;
+      clearSearchOutput();
+      searchStatus.hidden = false;
+      searchStatus.textContent = "知识库已变更，请重新检索";
+    }
+
+    function renderItemEntries(entries, start) {
+      entries.forEach((entry, offset) => {
+        const item = doc.createElement("li");
+        item.className = "search-hit";
+
+        const head = doc.createElement("div");
+        head.className = "hit-head";
+        const rank = doc.createElement("span");
+        rank.className = "hit-rank";
+        rank.textContent = `#${start + offset + 1}`;
+        const source = doc.createElement("span");
+        source.className = "hit-source";
+        source.textContent = entry.source || "未知来源";
+        source.title = entry.source || "";
+        head.append(rank, source);
+        if (Number.isInteger(entry.index)) {
+          const chunkIndex = doc.createElement("span");
+          chunkIndex.className = "hit-index";
+          chunkIndex.textContent = `块 ${entry.index}`;
+          head.append(chunkIndex);
+        }
+        const pointId = doc.createElement("span");
+        pointId.className = "hit-id";
+        pointId.textContent = String(entry.id).slice(0, 8);
+        pointId.title = String(entry.id);
+        head.append(pointId);
+
+        const remove = doc.createElement("button");
+        remove.type = "button";
+        remove.className = "remove item-delete";
+        remove.textContent = "×";
+        remove.setAttribute(
+          "aria-label",
+          Number.isInteger(entry.index)
+            ? `删除知识块 ${entry.index}`
+            : `删除知识条目 ${String(entry.id).slice(0, 8)}`
+        );
+        remove.addEventListener("click", () => deleteItem(entry.id));
+        head.append(remove);
+
+        const text = doc.createElement("p");
+        text.className = "hit-text";
+        text.textContent = entry.text;
+
+        item.append(head, text);
+        itemsList.append(item);
+      });
+    }
+
+    async function loadItems({ reset = false } = {}) {
+      if (state.itemsLoading) return;
+      const base = state.baseName;
+      if (!base) {
+        resetItemsView("还没有知识库");
+        return;
+      }
+      const baseToken = state.baseToken;
+      const token = ++state.itemsToken;
+      if (reset) {
+        itemsList.replaceChildren();
+        itemsList.hidden = true;
+        itemsMeta.hidden = true;
+        itemsEmpty.hidden = true;
+        state.itemsNextOffset = null;
+      }
+      showError(itemsError, "");
+      state.itemsLoading = true;
+      updateItemsControls();
+      itemsStatus.textContent = "正在加载知识条目…";
+
+      try {
+        const data = await requestItems(
+          base,
+          ITEM_PAGE_SIZE,
+          reset ? null : state.itemsNextOffset
+        );
+        if (token !== state.itemsToken || baseToken !== state.baseToken) return;
+        state.itemsTotal = data.total;
+        state.itemsNextOffset = data.next_offset;
+        const baseInfo = state.bases.find((item) => item.name === base);
+        if (baseInfo) baseInfo.count = state.itemsTotal;
+        if (baseMeta) {
+          baseMeta.hidden = false;
+          baseMeta.textContent = `共 ${state.itemsTotal} 块`;
+        }
+        const start = itemsList.children.length;
+        renderItemEntries(data.items, start);
+        if (data.items.length) itemsList.hidden = false;
+        const shown = start + data.items.length;
+        itemsMeta.hidden = false;
+        itemsMeta.textContent = `共 ${state.itemsTotal} 块 · 已显示 ${shown} 块`;
+        itemsEmpty.hidden = state.itemsTotal !== 0;
+        itemsEmpty.textContent = "知识库还是空的";
+        itemsStatus.textContent =
+          shown === 0 ? "知识库为空" : `已显示 ${shown} 块`;
+      } catch (err) {
+        if (token !== state.itemsToken) return;
+        itemsStatus.textContent = "";
+        showError(itemsError, err.message);
+      } finally {
+        if (token === state.itemsToken) {
+          state.itemsLoading = false;
+          updateItemsControls();
+        }
+      }
+    }
+
+    async function deleteItem(id) {
+      const base = state.baseName;
+      if (!base) return;
+      const baseToken = state.baseToken;
+      if (state.itemsLoading || state.itemsDeleting) return;
+      state.itemsDeleting = true;
+      showError(itemsError, "");
+      updateItemsControls();
+      itemsStatus.textContent = "正在删除…";
+
+      try {
+        const data = await requestDeleteItem(base, id);
+        state.itemsDeleting = false;
+        updateItemsControls();
+        if (baseToken !== state.baseToken) return;
+        markSearchStale();
+        await loadItems({ reset: true });
+        itemsStatus.textContent = `已删除 ${data.deleted} 块`;
+      } catch (err) {
+        state.itemsDeleting = false;
+        itemsStatus.textContent = "";
+        showError(itemsError, err.message);
+        updateItemsControls();
+      }
+    }
+
+    async function clearAllItems() {
+      const base = state.baseName;
+      if (!base) return;
+      const baseToken = state.baseToken;
+      if (state.itemsLoading || state.itemsDeleting) return;
+      if (state.itemsTotal === 0) return;
+      if (!root.confirm(clearConfirmText(state.itemsTotal))) return;
+
+      state.itemsDeleting = true;
+      showError(itemsError, "");
+      updateItemsControls();
+      itemsStatus.textContent = "正在清空…";
+
+      try {
+        const data = await requestClearItems(base);
+        state.itemsDeleting = false;
+        updateItemsControls();
+        if (baseToken !== state.baseToken) return;
+        markSearchStale();
+        await loadItems({ reset: true });
+        itemsStatus.textContent = `已清空 ${data.deleted} 块`;
+      } catch (err) {
+        state.itemsDeleting = false;
+        itemsStatus.textContent = "";
+        showError(itemsError, err.message);
+        updateItemsControls();
+      }
     }
 
     async function runSplit() {
@@ -562,6 +1148,8 @@
         showError(paramError, error);
         return;
       }
+      const base = state.baseName;
+      if (!base) return;
       const ready = state.items.filter(isReady);
       if (ready.length === 0) return;
 
@@ -591,35 +1179,67 @@
               continue;
             }
             item.chunkCount = data.chunk_count;
-            runnable.push(item);
+            runnable.push({ item, chunks: data.chunks });
           } catch (err) {
             failed.push(`${item.name}（${err.message}）`);
           }
         }
 
-        for (const item of runnable) {
-          const steps = [
+        const stored = [];
+        const embedFailed = [];
+        const ingestFailed = [];
+        for (const { item, chunks } of runnable) {
+          for (const step of [
             { status: "解析中", progress: 20 },
             { status: "切分中", progress: 45 },
-            { status: "向量化中", progress: 75 },
-            { status: "入库中", progress: 92 },
-          ];
-          for (const step of steps) {
+          ]) {
             item.status = step.status;
             item.progress = step.progress;
             renderQueue();
             await sleep(STEP_MS);
           }
+
+          item.status = "向量化中";
+          item.progress = 75;
+          renderQueue();
+          let points;
+          try {
+            const data = await requestEmbed(item.name, chunks);
+            points = data.chunks;
+          } catch (err) {
+            item.status = "向量化失败";
+            item.progress = 75;
+            item.error = err.message;
+            embedFailed.push(`${item.name}（${err.message}）`);
+            renderQueue();
+            continue;
+          }
+          item.error = null;
+
+          item.status = "入库中";
+          item.progress = 92;
+          renderQueue();
+          try {
+            await requestIngest(base, item.name, points);
+          } catch (err) {
+            item.status = "入库失败";
+            item.progress = 92;
+            item.error = err.message;
+            ingestFailed.push(`${item.name}（${err.message}）`);
+            renderQueue();
+            continue;
+          }
           item.status = "已入库";
           item.progress = 100;
           renderQueue();
+          stored.push(item);
         }
 
-        const totalChunks = runnable.reduce(
+        const totalChunks = stored.reduce(
           (sum, item) => sum + (item.chunkCount || 0),
           0
         );
-        statFiles.textContent = String(runnable.length);
+        statFiles.textContent = String(stored.length);
         statChunks.textContent = String(totalChunks);
 
         const reasons = [];
@@ -628,18 +1248,34 @@
         if (failed.length) {
           reasons.push(`切分失败 ${failed.length} 个：${failed.join("、")}`);
         }
-        const skipped = notReady + empty + failed.length;
+        if (embedFailed.length) {
+          reasons.push(
+            `向量化失败 ${embedFailed.length} 个：${embedFailed.join("、")}`
+          );
+        }
+        if (ingestFailed.length) {
+          reasons.push(
+            `入库失败 ${ingestFailed.length} 个：${ingestFailed.join("、")}`
+          );
+        }
+        const skipped =
+          notReady +
+          empty +
+          failed.length +
+          embedFailed.length +
+          ingestFailed.length;
         summaryNote.hidden = skipped === 0;
         summaryNote.textContent = skipped
           ? `已跳过 ${skipped} 个文件（${reasons.join("；")}）。`
           : "";
         summary.hidden = false;
-        announce(`入库完成：${runnable.length} 个文件，${totalChunks} 块`);
+        announce(`入库完成：${stored.length} 个文件，${totalChunks} 块`);
       } finally {
         state.running = false;
         refreshControls();
         renderQueue();
         resetPreview(selectedItem());
+        if (state.baseName === base) loadItems({ reset: true });
       }
     }
 
@@ -695,9 +1331,192 @@
       announce("已清空文件列表");
     });
 
+    if (
+      searchForm &&
+      searchQuestion &&
+      searchTopK &&
+      searchSubmit &&
+      searchError &&
+      searchStatus &&
+      searchEmpty &&
+      searchResults
+    ) {
+      searchForm.addEventListener("submit", (event) => {
+        event.preventDefault();
+        runSearch();
+      });
+    }
+
+    if (
+      itemsRefresh &&
+      itemsClear &&
+      itemsMeta &&
+      itemsStatus &&
+      itemsError &&
+      itemsEmpty &&
+      itemsList &&
+      itemsMore
+    ) {
+      itemsRefresh.addEventListener("click", () => loadItems({ reset: true }));
+      itemsClear.addEventListener("click", clearAllItems);
+      itemsMore.addEventListener("click", () => loadItems());
+      loadItems({ reset: true });
+    }
+
+    baseDelete.addEventListener("click", deleteBase);
+    stepButtons.forEach((button) => {
+      button.addEventListener("click", () => {
+        showStep(Number(button.dataset.stepButton));
+      });
+    });
+    stepPrev.addEventListener("click", () =>
+      showStep(state.step - 1, { focus: true })
+    );
+    stepNext.addEventListener("click", () =>
+      showStep(state.step + 1, { focus: true })
+    );
+
+    showStep(1);
     refreshControls();
     renderQueue();
     resetPreview(null);
+    state.baseName = null;
+    loadBaseInfo().then((exists) => {
+      if (!exists) {
+        resetItemsView("知识库不存在");
+        refreshControls();
+        return;
+      }
+      state.baseName = pageBase;
+      refreshControls();
+      loadItems({ reset: true });
+    });
+  }
+
+  function initListPage(doc = root.document) {
+    if (!doc) return;
+    const list = doc.getElementById("base-list");
+    const empty = doc.getElementById("base-empty");
+    const loading = doc.getElementById("bases-loading");
+    const meta = doc.getElementById("bases-meta");
+    const error = doc.getElementById("bases-error");
+    if (!list || !empty || !error) return;
+
+    function showError(message) {
+      error.textContent = message || "";
+      error.hidden = !message;
+    }
+
+    function render(bases) {
+      list.replaceChildren();
+      for (const base of bases) {
+        const item = doc.createElement("li");
+        const link = doc.createElement("a");
+        link.className = "base-card";
+        link.href = buildBasePagePath(base.name);
+        link.setAttribute("aria-label", baseLabel(base));
+
+        const name = doc.createElement("span");
+        name.className = "base-card-name";
+        name.textContent = base.name;
+        const count = doc.createElement("span");
+        count.className = "base-card-count";
+        count.textContent = `${base.count} 块`;
+        link.append(name, count);
+        item.append(link);
+        list.append(item);
+      }
+      list.hidden = bases.length === 0;
+      empty.hidden = bases.length !== 0;
+      if (meta) {
+        meta.hidden = bases.length === 0;
+        meta.textContent = `共 ${bases.length} 个知识库`;
+      }
+    }
+
+    async function load() {
+      showError("");
+      if (loading) loading.hidden = false;
+      try {
+        const data = await requestBases();
+        render(data.bases);
+      } catch (err) {
+        list.hidden = true;
+        empty.hidden = true;
+        if (meta) meta.hidden = true;
+        showError(err.message);
+      } finally {
+        if (loading) loading.hidden = true;
+      }
+    }
+
+    load();
+  }
+
+  function initNewPage(doc = root.document) {
+    if (!doc) return;
+    const form = doc.getElementById("create-base-form");
+    const baseName = doc.getElementById("base-name");
+    const baseCreate = doc.getElementById("base-create");
+    const baseStatus = doc.getElementById("base-status");
+    const baseError = doc.getElementById("base-error");
+    if (!form || !baseName || !baseCreate || !baseError) {
+      return;
+    }
+
+    let creating = false;
+
+    function showError(message) {
+      baseError.textContent = message || "";
+      baseError.hidden = !message;
+    }
+
+    function setBusy(flag) {
+      creating = flag;
+      baseName.disabled = flag;
+      baseCreate.disabled = flag;
+      baseCreate.textContent = flag ? "创建中…" : "创建并进入";
+    }
+
+    async function create(event) {
+      if (event) event.preventDefault();
+      if (creating) return;
+      const error = validateBaseName(baseName.value);
+      if (error) {
+        showError(error);
+        baseName.focus();
+        return;
+      }
+      const clean = baseName.value.trim();
+      setBusy(true);
+      showError("");
+      if (baseStatus) baseStatus.textContent = `正在创建知识库「${clean}」`;
+      try {
+        await requestCreateBase(clean);
+        if (baseStatus) {
+          baseStatus.textContent = `已创建知识库「${clean}」，正在进入…`;
+        }
+        root.location.href = buildBasePagePath(clean);
+      } catch (err) {
+        setBusy(false);
+        if (baseStatus) baseStatus.textContent = "";
+        showError(err.message);
+        baseName.focus();
+      }
+    }
+
+    form.addEventListener("submit", create);
+    baseName.focus();
+  }
+
+  function initKnowledgePage(doc = root.document) {
+    if (!doc) return;
+    const page = doc.getElementById("knowledge-page");
+    if (!page) return;
+    const kind = page.dataset.page;
+    if (kind === "list") initListPage(doc);
+    else if (kind === "new") initNewPage(doc);
+    else initDetailPage(doc, page.dataset.base || "");
   }
 
   const api = {
@@ -709,16 +1528,33 @@
     isChunkMode,
     validateChunkParams,
     buildSplitBody,
+    buildEmbedBody,
+    buildIngestBody,
+    MAX_EMBED_CHUNKS,
+    MAX_SEARCH_TOP_K,
+    buildSearchBody,
+    validateSearchInput,
+    ITEM_PAGE_SIZE,
+    buildItemsQuery,
+    MAX_BASE_NAME_LEN,
+    buildBasePath,
+    buildItemPath,
+    buildBasePagePath,
+    clampStep,
+    validateBaseName,
+    baseLabel,
+    baseDeleteConfirmText,
+    clearConfirmText,
     formatBytes,
     readError,
-    initPage,
+    initPage: initKnowledgePage,
   };
 
   if (typeof root.document !== "undefined") {
     if (root.document.readyState === "loading") {
-      root.document.addEventListener("DOMContentLoaded", () => initPage());
+      root.document.addEventListener("DOMContentLoaded", () => initKnowledgePage());
     } else {
-      initPage();
+      initKnowledgePage();
     }
   }
 

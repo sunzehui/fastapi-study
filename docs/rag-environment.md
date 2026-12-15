@@ -1,20 +1,24 @@
 # RAG 环境骨架
 
-日期：2026-12-04（2026-12-05 更新知识库预览）
-状态：上传解析与切分接口、知识库预览页已就绪；完整 ingest/retrieve/answer 流程待实现
+日期：2026-12-04（2026-12-06 更新检索、知识条目与多知识库）
+状态：上传解析、切分、向量化、入库、检索、条目浏览/删除/清空、多知识库管理接口与知识库预览页已就绪；answer 待实现
 
 ## 范围
 
-已补齐上传解析、切分与知识库预览页；向量化与写入 Qdrant 仍为模拟，完整链路待实现。
+页面链路（上传 → 切分 → 向量化 → 写入 Qdrant）已全部真实执行；知识库按 Qdrant 集合隔离，检索与条目操作只作用于当前库。生成（answer）待实现。
 
 | 环节 | 实现情况 |
 | --- | --- |
 | 文档解析 PDF / Word / TXT / Markdown | 可用：`app/rag/parsers.py` |
 | 文本切分 Chunk Size / Overlap | 可用：固定长度 / 按换行 / 按段落，`app/rag/chunker.py` |
-| Embedding 文本向量化 | 可用：`app/rag/embedding.py`（本地 fastembed） |
-| 向量数据库 Qdrant | 可用：`app/rag/store.py`（嵌入式本地库） |
+| Embedding 文本向量化 | 可用：`app/rag/embedding.py`（本地 fastembed），已接入预览页 |
+| 向量数据库 Qdrant | 可用：`app/rag/store.py`（嵌入式本地库），已接入预览入库 |
 | 相似度检索 Similarity Search | 可用：`store.search()` |
-| RAG 检索 + 上下文组装 + 生成 | **占位**：`app/rag/pipeline.py` 抛 `NotImplementedError` |
+| RAG 检索 retrieve | 可用：`pipeline.retrieve(..., collection=)`，已接入 `POST /api/knowledge/bases/{name}/search` |
+| 知识条目浏览 | 可用：`store.list_points()` / `store.count_points()`，已接入 `GET /api/knowledge/bases/{name}/items` |
+| 知识条目删除 / 清空 | 可用：`store.delete_points()` / `store.clear_points()`，已接入 `DELETE /api/knowledge/bases/{name}/items[/{id}]` |
+| 多知识库管理 | 可用：`store.list_collections()` / `create_collection()` / `drop_collection()` / `collection_exists()`，已接入 `GET/POST /api/knowledge/bases` 与 `DELETE /api/knowledge/bases/{name}` |
+| RAG 上下文组装 + 生成 answer | **占位**：`pipeline.answer()` 抛 `NotImplementedError` |
 
 ## 依赖
 
@@ -34,7 +38,7 @@
 | 配置字段 | 环境变量 | 默认值 |
 | --- | --- | --- |
 | `rag_qdrant_path` | `RAG_QDRANT_PATH` | `.qdrant` |
-| `rag_collection` | `RAG_COLLECTION` | `knowledge` |
+| `rag_collection` | `RAG_COLLECTION` | `knowledge`（缺省库名，仅脚本与旧调用兼容） |
 | `rag_embed_model` | `RAG_EMBED_MODEL` | `BAAI/bge-small-zh-v1.5` |
 | `rag_chunk_size` | `RAG_CHUNK_SIZE` | `800` |
 | `rag_chunk_overlap` | `RAG_CHUNK_OVERLAP` | `100` |
@@ -50,8 +54,9 @@ app/rag/
   parsers.py     parse_document(path) -> str          支持 .txt/.md/.markdown/.pdf/.docx
   chunker.py     split_text(text, *, size, overlap, mode, max_chunks)   fixed / line / paragraph
   embedding.py   get_embedder() / embed_texts() / embed_query()  懒加载 singleton
-  store.py       get_client() / ensure_collection() / upsert() / search()
-  pipeline.py    ingest_file() / retrieve() / answer()  占位，docstring 写了实现步骤
+  store.py       get_client() / list_collections() / create_collection() / drop_collection() / collection_exists() / ensure_collection()
+                 upsert() / search() / list_points() / count_points() / delete_points() / clear_points()   均支持 collection= 指定库
+  pipeline.py    ingest_file() / retrieve(..., collection=) / answer()   ingest_file 与 answer 仍占位
 ```
 
 ## 验证命令
@@ -80,20 +85,36 @@ HF_ENDPOINT=https://hf-mirror.com uv run python scripts/rag_env_check.py
 - 切分支持三种模式：`fixed` 字符窗口；`line` 按 `\n` 拆行；`paragraph` 按空行拆段。后两者先把相邻行/段合并到 Chunk Size 以内，单个行/段超长时再按字符窗口切分。
 - 分隔符模式的 Overlap 按完整行/段回带，不把行/段切半；能装进预算的尾部单元才会重复。
 - 当前网关没有 embedding 通道，因此不能复用 `.env` 里的 `BASE_URL` 做向量化。
+- 库名即 Qdrant 集合名：`strip` 后 1–32 字符，禁止 `/` 与控制字符；允许中文、空格、点号；重名创建返回 409。
+- 删除知识库会删掉其中全部块，不可恢复；切换到别的库不影响已在「待入库文件」队列中的文件，入库写入切换后的当前库。
 
 ## 知识库预览接口
 
-知识库页的上传解析与切分已接真实后端；向量化与写入 Qdrant 仍为模拟。
+知识库页的上传解析、切分、向量化、写入 Qdrant、检索与知识条目面板均已接真实后端，检索区与条目面板在页面底部。
 
 | 接口 | 说明 |
 | --- | --- |
-| `POST /api/knowledge/upload` | multipart 上传，返回 `{name, chars, text}`；上限 10MB，支持 txt/md/pdf/docx |
-| `POST /api/knowledge/split` | `{text, mode, size, overlap}`，返回块列表 `{index, chars, text}`；单次最多 10000 块 |
+| `GET /api/knowledge/bases` | 列出知识库与块数：`{bases:[{name, count}]}` |
+| `POST /api/knowledge/bases` | `{name}`，创建空库；重名 409，非法名 422 |
+| `DELETE /api/knowledge/bases/{name}` | 删除整个库，返回 `{deleted: n}`（删前块数）；不存在 404 |
+| `POST /api/knowledge/bases/{name}/ingest` | 把 `/embed` 返回的点写入指定库 |
+| `POST /api/knowledge/bases/{name}/search` | 只检索指定库，返回 `{count, hits}` |
+| `GET /api/knowledge/bases/{name}/items` | 指定库的块列表，游标分页 |
+| `DELETE /api/knowledge/bases/{name}/items` | 清空指定库，保留集合 |
+| `DELETE /api/knowledge/bases/{name}/items/{id}` | 删除指定库的单个块 |
+| `POST /api/knowledge/upload` | 上传解析（与库无关） |
+| `POST /api/knowledge/split` | 切分（与库无关） |
+| `POST /api/knowledge/embed` | 向量化（与库无关） |
+
+作用域接口在库不存在时统一返回 404 `知识库不存在`；`upload` / `split` / `embed` 路径与行为保持不变。
 
 ## 下一步
 
-按 `app/rag/pipeline.py` 的注释补全：
+`app/rag/pipeline.py` 中仍待补全：
 
-1. `ingest_file`：解析 → 切分 → 向量化 → 写入 Qdrant（payload 带 `source` 与 `text`）
-2. `retrieve`：问题向量化 → `store.search` → 转成 `{text, source, score}`
-3. `answer`：拼接上下文 → 调 `app/service/llm.py` 生成答案
+1. `answer`：拼接上下文 → 调 `app/service/llm.py` 生成答案
+2. `ingest_file`：面向文件路径的脚本入口仍为占位，如后续需要命令行入库再补
+
+入库点的 id 由 `source#index` 生成稳定 UUID：同名文件重复入库会覆盖同一块；文件变短时旧的多余块不会自动删除。条目面板按点 id 游标排序，展示顺序不保证按块序号；每行会标出所属块号。
+
+条目面板支持每行 `×` 删除单块，以及头部「清空全部」（二次确认，删光所有块但保留集合）。删除或清空后检索结果会被清掉并提示重新检索，因为其中可能包含已删除的内容。
