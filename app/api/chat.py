@@ -1,3 +1,5 @@
+import json
+import logging
 from time import perf_counter
 from uuid import uuid4
 
@@ -6,14 +8,23 @@ from fastapi.responses import StreamingResponse
 from openai.types.chat import ChatCompletionMessageParam
 from pydantic import BaseModel
 from sqlmodel import Session
+from starlette.concurrency import run_in_threadpool
 
 from ..agents.registry import get_agent
 from ..core.database import get_session, session_scope
 from ..model.chat import ChatSession
+from ..service.knowledge import (
+    build_knowledge_prompt,
+    missing_bases,
+    normalize_bases,
+    retrieve_knowledge,
+)
 from ..service.llm import MAX_TOOL_ROUNDS, chat_completion, event_generator
 from ..service.llm_log import CallRecorder
 from ..service.session import append_message
 from ..service.tools import normalize_tool_calls
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/chat",
@@ -29,14 +40,49 @@ class ChatRequest(BaseModel):
     q: str
     messages: list[ChatCompletionMessageParam] = []
     session_id: str
+    knowledge_bases: list[str] = []
 
 
-def build_messages(body: ChatRequest, agent) -> list[ChatCompletionMessageParam]:
+def build_messages(
+    body: ChatRequest, agent, knowledge_context: str | None = None
+) -> list[ChatCompletionMessageParam]:
+    system = agent.system_prompt()
+    if knowledge_context:
+        system = f"{system}\n\n{knowledge_context}"
     return [
-        {"role": "system", "content": agent.system_prompt()},
+        {"role": "system", "content": system},
         *body.messages,
         {"role": "user", "content": body.q},
     ]
+
+
+def _prepare_knowledge(
+    question: str, names: list[str]
+) -> tuple[dict | None, str | None]:
+    """校验所选知识库并检索，返回 (给前端的知识库结果, 注入系统提示的上下文)。"""
+    try:
+        bases = normalize_bases(names)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    if not bases:
+        return None, None
+    try:
+        missing = missing_bases(bases)
+    except Exception:
+        logger.exception("检查知识库失败：%s", bases)
+        raise HTTPException(status_code=503, detail="知识库暂不可用，请稍后重试") from None
+    if missing:
+        raise HTTPException(
+            status_code=404, detail=f"知识库不存在：{'、'.join(missing)}"
+        )
+    try:
+        knowledge = retrieve_knowledge(question, bases)
+    except Exception:
+        logger.exception("知识库检索失败：%s", bases)
+        raise HTTPException(
+            status_code=502, detail="知识库检索失败，请稍后重试"
+        ) from None
+    return knowledge, build_knowledge_prompt(knowledge)
 
 
 def _agent_for(chat_session: ChatSession):
@@ -105,7 +151,8 @@ def chat(body: ChatRequest, db: Session = Depends(get_session)):
         raise HTTPException(status_code=404, detail="会话不存在")
     agent = _agent_for(chat_session)
 
-    messages = build_messages(body, agent)
+    knowledge, knowledge_context = _prepare_knowledge(body.q, body.knowledge_bases)
+    messages = build_messages(body, agent, knowledge_context)
     append_message(db, chat_session, "user", body.q)
 
     recorder = CallRecorder(
@@ -137,7 +184,10 @@ def chat(body: ChatRequest, db: Session = Depends(get_session)):
 
     reply = message.content or ""
     append_message(db, chat_session, "assistant", reply)
-    return {"role": "assistant", "content": reply, "pending": pending}
+    result = {"role": "assistant", "content": reply, "pending": pending}
+    if knowledge is not None:
+        result["knowledge"] = knowledge
+    return result
 
 
 @router.post("/stream")
@@ -147,8 +197,17 @@ async def stream(body: ChatRequest):
         if chat_session is None:
             raise HTTPException(status_code=404, detail="会话不存在")
         agent = _agent_for(chat_session)
+
+    knowledge, knowledge_context = await run_in_threadpool(
+        _prepare_knowledge, body.q, body.knowledge_bases
+    )
+
+    with session_scope() as db:
+        chat_session = db.get(ChatSession, body.session_id)
+        if chat_session is None:
+            raise HTTPException(status_code=404, detail="会话不存在")
         append_message(db, chat_session, "user", body.q)
-    historyMsg = build_messages(body, agent)
+    historyMsg = build_messages(body, agent, knowledge_context)
 
     recorder = CallRecorder(
         turn_id=uuid4().hex,
@@ -175,14 +234,20 @@ async def stream(body: ChatRequest):
                 return
             append_message(db, chat_session, "assistant", text)
 
-    return StreamingResponse(
-        event_generator(
+    async def stream_events():
+        if knowledge is not None:
+            yield f"data: {json.dumps({'knowledge': knowledge}, ensure_ascii=False)}\n\n"
+        async for event in event_generator(
             historyMsg,
             on_finish=save_reply,
             tools=agent.tool_specs(),
             run_tools=run_tools,
             recorder=recorder,
-        ),
+        ):
+            yield event
+
+    return StreamingResponse(
+        stream_events(),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

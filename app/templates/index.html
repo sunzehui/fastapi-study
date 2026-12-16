@@ -63,14 +63,33 @@
       <footer class="composer-wrap">
         <form id="composer" class="composer">
           <label class="sr-only" for="input">输入消息</label>
-          <textarea id="input" rows="1" placeholder="给机器人发送消息…" autocomplete="off"></textarea>
-          <button id="send-button" class="send-button" type="submit" aria-label="发送" disabled>
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M8 13V3M8 3L3.5 7.5M8 3l4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </button>
+          <div id="kb-tray" class="kb-tray" aria-label="已选知识库" hidden></div>
+          <div class="composer-row">
+            <button id="kb-toggle" class="kb-toggle" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="kb-panel" title="选择知识库">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M3 3.5A1.5 1.5 0 0 1 4.5 2H13v9.5H4.5A1.5 1.5 0 0 0 3 13V3.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+                <path d="M3 13A1.5 1.5 0 0 1 4.5 11.5H13" stroke="currentColor" stroke-width="1.4"/>
+              </svg>
+              <span>知识库</span>
+              <span id="kb-toggle-count" class="kb-toggle-count" hidden>0</span>
+            </button>
+            <textarea id="input" rows="1" placeholder="给机器人发送消息…" autocomplete="off"></textarea>
+            <button id="send-button" class="send-button" type="submit" aria-label="发送" disabled>
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M8 13V3M8 3L3.5 7.5M8 3l4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+          </div>
+          <div id="kb-panel" class="kb-panel" role="group" aria-label="选择知识库" hidden>
+            <div class="kb-panel-head">
+              <span class="kb-panel-title">选择知识库</span>
+              <a class="kb-manage" href="/knowledge">管理知识库</a>
+            </div>
+            <p id="kb-panel-status" class="kb-panel-status" role="status"></p>
+            <ul id="kb-panel-list" class="kb-panel-list"></ul>
+          </div>
         </form>
-        <p class="hint">Enter 发送，Shift + Enter 换行 · 回复由模型生成</p>
+        <p class="hint">Enter 发送，Shift + Enter 换行 · 选中知识库后会先检索资料再润色回答</p>
       </footer>
     </div>
   </div>
@@ -82,6 +101,7 @@
   <script src="{{ url_for('static', path='/tool-calls.js') }}" defer></script>
   <script src="{{ url_for('static', path='/sessions.js') }}" defer></script>
   <script src="{{ url_for('static', path='/ledger.js') }}" defer></script>
+  <script src="{{ url_for('static', path='/knowledge-picker.js') }}" defer></script>
   <script src="{{ url_for('static', path='/chat.js') }}" defer></script>
 </body>
 </html>

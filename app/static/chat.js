@@ -14,9 +14,16 @@ const sessionListEl = document.getElementById("session-list");
 const sessionEmpty = document.getElementById("session-empty");
 const chatTitle = document.getElementById("chat-title");
 const agentSelect = document.getElementById("agent-select");
+const kbToggle = document.getElementById("kb-toggle");
+const kbToggleCount = document.getElementById("kb-toggle-count");
+const kbTray = document.getElementById("kb-tray");
+const kbPanel = document.getElementById("kb-panel");
+const kbPanelStatus = document.getElementById("kb-panel-status");
+const kbPanelList = document.getElementById("kb-panel-list");
 
 const store = window.ChatSessions.createClient(window.axios);
 const ledger = window.LedgerActions.createClient(window.axios);
+const knowledgePicker = window.KnowledgePicker.createClient(window.axios);
 
 let sessionsCache = [];
 
@@ -99,6 +106,248 @@ async function loadAgents() {
     selectedAgent = preferred;
   }
   syncAgentControl();
+}
+
+let knowledgeBases = [];
+let selectedKnowledgeBases = window.KnowledgePicker.readStoredBases();
+let kbLoaded = false;
+let kbLoading = false;
+let kbError = "";
+let kbPanelOpen = false;
+
+async function loadKnowledgeBases({ silent = false } = {}) {
+  if (kbLoading) return;
+  kbLoading = true;
+  kbError = "";
+  if (!silent || !kbLoaded) renderKbPanel();
+  try {
+    knowledgeBases = await knowledgePicker.list();
+    kbLoaded = true;
+    const next = window.KnowledgePicker.reconcileSelection(
+      selectedKnowledgeBases,
+      knowledgeBases
+    );
+    if (next.length !== selectedKnowledgeBases.length) {
+      selectedKnowledgeBases = window.KnowledgePicker.writeStoredBases(next);
+    }
+  } catch (error) {
+    kbError = errorMessage(error);
+  } finally {
+    kbLoading = false;
+    renderKbTray();
+    renderKbPanel();
+  }
+}
+
+function setSelectedBases(next) {
+  selectedKnowledgeBases = window.KnowledgePicker.writeStoredBases(next);
+  renderKbTray();
+  syncKbPanelChecks();
+}
+
+function renderKbTray() {
+  kbTray.replaceChildren();
+  const count = selectedKnowledgeBases.length;
+  kbTray.hidden = count === 0;
+  kbToggle.classList.toggle("has-selection", count > 0);
+  kbToggleCount.hidden = count === 0;
+  kbToggleCount.textContent = String(count);
+  kbToggle.title = count
+    ? `已选 ${count} 个知识库：${selectedKnowledgeBases.join("、")}`
+    : "选择知识库";
+
+  for (const name of selectedKnowledgeBases) {
+    const chip = document.createElement("span");
+    chip.className = "kb-chip";
+
+    const label = document.createElement("span");
+    label.className = "kb-chip-name";
+    label.textContent = name;
+    label.title = name;
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "kb-chip-remove";
+    remove.setAttribute("aria-label", `移除知识库：${name}`);
+    remove.textContent = "×";
+    remove.addEventListener("click", () => {
+      setSelectedBases(
+        window.KnowledgePicker.toggleBase(selectedKnowledgeBases, name)
+      );
+    });
+
+    chip.append(label, remove);
+    kbTray.append(chip);
+  }
+}
+
+function kbStatusHint() {
+  const count = selectedKnowledgeBases.length;
+  if (count >= window.KnowledgePicker.MAX_SELECTED) {
+    return `已选 ${count} 个，最多选择 ${window.KnowledgePicker.MAX_SELECTED} 个`;
+  }
+  return "选中后会先检索知识库资料，再结合资料润色回答。";
+}
+
+function renderKbPanel() {
+  if (!kbPanelOpen) return;
+  kbPanelList.replaceChildren();
+  kbPanelStatus.replaceChildren();
+  kbPanelStatus.hidden = false;
+
+  if (kbLoading && !kbLoaded) {
+    kbPanelStatus.textContent = "正在加载知识库…";
+    return;
+  }
+  if (kbError) {
+    kbPanelStatus.append(`加载失败：${kbError} `);
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "kb-retry";
+    retry.textContent = "重试";
+    retry.addEventListener("click", () => loadKnowledgeBases());
+    kbPanelStatus.append(retry);
+    return;
+  }
+  if (!kbLoaded) {
+    kbPanelStatus.textContent = "正在加载知识库…";
+    return;
+  }
+  if (!knowledgeBases.length) {
+    kbPanelStatus.textContent = "还没有知识库，去「管理知识库」创建并上传文档后再来选择。";
+    return;
+  }
+
+  kbPanelStatus.textContent = kbStatusHint();
+  const full =
+    selectedKnowledgeBases.length >= window.KnowledgePicker.MAX_SELECTED;
+  for (const base of knowledgeBases) {
+    const item = document.createElement("li");
+    const option = document.createElement("label");
+    option.className = "kb-option";
+
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.value = base.name;
+    box.checked = selectedKnowledgeBases.includes(base.name);
+    box.disabled = !box.checked && full;
+    box.addEventListener("change", () => {
+      setSelectedBases(
+        window.KnowledgePicker.toggleBase(selectedKnowledgeBases, base.name)
+      );
+    });
+
+    const name = document.createElement("span");
+    name.className = "kb-option-name";
+    name.textContent = base.name;
+    name.title = base.name;
+
+    const count = document.createElement("span");
+    count.className = "kb-option-count";
+    count.textContent = `${base.count ?? 0} 块`;
+
+    option.append(box, name, count);
+    item.append(option);
+    kbPanelList.append(item);
+  }
+}
+
+function syncKbPanelChecks() {
+  if (!kbPanelOpen || !kbLoaded || kbError || !knowledgeBases.length) return;
+  const full =
+    selectedKnowledgeBases.length >= window.KnowledgePicker.MAX_SELECTED;
+  for (const box of kbPanelList.querySelectorAll("input[type=checkbox]")) {
+    const checked = selectedKnowledgeBases.includes(box.value);
+    box.checked = checked;
+    box.disabled = !checked && full;
+  }
+  kbPanelStatus.textContent = kbStatusHint();
+}
+
+function openKbPanel() {
+  if (kbPanelOpen) return;
+  kbPanelOpen = true;
+  kbPanel.hidden = false;
+  kbToggle.setAttribute("aria-expanded", "true");
+  renderKbPanel();
+  loadKnowledgeBases({ silent: kbLoaded });
+}
+
+function closeKbPanel() {
+  if (!kbPanelOpen) return;
+  kbPanelOpen = false;
+  kbPanel.hidden = true;
+  kbToggle.setAttribute("aria-expanded", "false");
+}
+
+function renderKnowledgeCard(container, knowledge) {
+  const summary = window.KnowledgePicker.summarizeKnowledge(knowledge);
+  if (!summary.bases.length) return;
+
+  const card = document.createElement("div");
+  card.className = "kb-card";
+
+  const head = document.createElement("button");
+  head.type = "button";
+  head.className = "kb-card-head";
+  head.setAttribute("aria-expanded", "false");
+
+  const title = document.createElement("span");
+  title.className = "kb-card-title";
+  title.textContent = summary.title;
+
+  const meta = document.createElement("span");
+  meta.className = "kb-card-meta";
+  meta.textContent = summary.meta;
+
+  const detail = document.createElement("div");
+  detail.className = "kb-card-detail";
+  detail.hidden = true;
+
+  const hits = Array.isArray(knowledge?.hits) ? knowledge.hits : [];
+  if (!hits.length) {
+    const empty = document.createElement("p");
+    empty.className = "kb-hit-empty";
+    empty.textContent = "所选知识库中没有检索到与问题相关的资料。";
+    detail.append(empty);
+  } else {
+    for (const hit of hits) {
+      const block = document.createElement("div");
+      block.className = "kb-hit";
+
+      const row = document.createElement("div");
+      row.className = "kb-hit-meta";
+
+      const source = document.createElement("span");
+      source.className = "kb-hit-source";
+      source.textContent = `来源：${hit.source || "未知来源"}`;
+
+      const base = document.createElement("span");
+      base.textContent = `知识库：${hit.base || "—"}`;
+
+      const score = document.createElement("span");
+      score.textContent = `相似度：${window.KnowledgePicker.formatScore(hit.score)}`;
+
+      row.append(source, base, score);
+
+      const text = document.createElement("p");
+      text.className = "kb-hit-text";
+      text.textContent = hit.text || "";
+
+      block.append(row, text);
+      detail.append(block);
+    }
+  }
+
+  head.addEventListener("click", () => {
+    const open = head.getAttribute("aria-expanded") === "true";
+    head.setAttribute("aria-expanded", String(!open));
+    detail.hidden = open;
+  });
+
+  head.append(title, meta);
+  card.append(head, detail);
+  container.append(card);
 }
 
 function nearBottom() {
@@ -514,7 +763,15 @@ function createTypewriter(node, alive) {
   };
 }
 
-async function streamReply(text, messages, bubble, token, hideTyping, controller) {
+async function streamReply(
+  text,
+  messages,
+  bubble,
+  token,
+  hideTyping,
+  controller,
+  knowledgeBases = []
+) {
   const holder = bubble.parentElement;
   const segments = [];
   let currentBubble = bubble;
@@ -583,6 +840,12 @@ async function streamReply(text, messages, bubble, token, hideTyping, controller
       failure = data.error;
       return;
     }
+    if (data.knowledge && Array.isArray(data.knowledge.bases)) {
+      hideTypingOnce();
+      sealSegment();
+      renderKnowledgeCard(holder, data.knowledge);
+      return;
+    }
     if (Array.isArray(data.tools) && data.tools.length) {
       hideTypingOnce();
       sealSegment();
@@ -605,9 +868,11 @@ async function streamReply(text, messages, bubble, token, hideTyping, controller
   });
 
   try {
+    const payload = { q: text, messages, session_id: activeSessionId };
+    if (knowledgeBases.length) payload.knowledge_bases = knowledgeBases;
     const response = await axios.post(
       "/api/chat/stream",
-      { q: text, messages, session_id: activeSessionId },
+      payload,
       {
         signal: controller.signal,
         onDownloadProgress: (progress) => {
@@ -669,6 +934,7 @@ async function streamReply(text, messages, bubble, token, hideTyping, controller
 async function send() {
   const text = input.value.trim();
   if (!text || streaming) return;
+  closeKbPanel();
 
   // 以页面上实际选中的智能体为准；锁定时才用会话绑定的那个
   const agentName = agentSelect.disabled
@@ -701,9 +967,16 @@ async function send() {
     }
   }
 
+  const kbNames = selectedKnowledgeBases.slice();
   const requestMessages = historyMessage.slice();
   recordMessage("user", text);
-  createMessage("user", text);
+  const userBubble = createMessage("user", text);
+  if (kbNames.length) {
+    const tag = document.createElement("span");
+    tag.className = "kb-message-tag";
+    tag.textContent = `知识库：${kbNames.join("、")}`;
+    userBubble.parentElement.append(tag);
+  }
   scrollToBottom(true);
 
   const bubble = createMessage("assistant");
@@ -721,18 +994,27 @@ async function send() {
         bubble,
         token,
         hideTyping,
-        controller
+        controller,
+        kbNames
       );
       if (token !== generation) return;
       if (reply) recordMessage("assistant", reply);
       else if (bubble.textContent) recordMessage("assistant", bubble.textContent);
     } else {
-      const { data } = await axios.post(
-        "/api/chat",
-        { q: text, messages: requestMessages, session_id: activeSessionId },
-        { signal: controller.signal }
-      );
+      const payload = {
+        q: text,
+        messages: requestMessages,
+        session_id: activeSessionId,
+      };
+      if (kbNames.length) payload.knowledge_bases = kbNames;
+      const { data } = await axios.post("/api/chat", payload, {
+        signal: controller.signal,
+      });
       if (token !== generation) return;
+      if (data.knowledge) {
+        renderKnowledgeCard(bubble.parentElement, data.knowledge);
+        bubble.parentElement.append(bubble);
+      }
       const reply = typeof data.content === "string" ? data.content : JSON.stringify(data);
       if (typeof data.content === "string") setMarkdown(bubble, reply);
       else bubble.textContent = reply;
@@ -760,6 +1042,7 @@ async function send() {
 async function boot() {
   // 用户可能在加载过程中已经开始新对话/发送，这里用代次快照避免晚到的结果覆盖
   const token = generation;
+  loadKnowledgeBases({ silent: true });
   await loadAgents();
   if (token !== generation) return;
   const sessions = await refreshSessions();
@@ -837,7 +1120,30 @@ sidebarToggle.addEventListener("click", () => {
 sidebarOverlay.addEventListener("click", closeSidebar);
 
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") closeSidebar();
+  if (event.key !== "Escape") return;
+  if (kbPanelOpen) {
+    closeKbPanel();
+    kbToggle.focus();
+    return;
+  }
+  closeSidebar();
+});
+
+document.addEventListener("click", (event) => {
+  if (!kbPanelOpen) return;
+  if (
+    kbPanel.contains(event.target) ||
+    kbToggle.contains(event.target) ||
+    kbTray.contains(event.target)
+  ) {
+    return;
+  }
+  closeKbPanel();
+});
+
+kbToggle.addEventListener("click", () => {
+  if (kbPanelOpen) closeKbPanel();
+  else openKbPanel();
 });
 
 window
@@ -855,6 +1161,7 @@ document.querySelectorAll(".suggestion").forEach((button) => {
   });
 });
 
+renderKbTray();
 updateSendState();
 updateModeState();
 autoGrow();

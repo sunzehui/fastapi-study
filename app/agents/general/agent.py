@@ -7,7 +7,7 @@ class GenericAgent:
     description = "不调用工具，回答一般问题"
 
     def system_prompt(self) -> str:
-        return "你是一个通用 AI 助手。直接回答用户的问题；你不具备记账、查询账本等工具能力。"
+        return "你是一个通用 AI 助手。直接回答用户的问题；如果遇到不懂的问题，不要瞎编，直接告诉用户暂不清楚即可"
 
     def tool_specs(self) -> list[dict]:
         return []
