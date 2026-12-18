@@ -2,14 +2,20 @@ const test = require("node:test");
 const assert = require("node:assert");
 const {
   SUPPORTED_SUFFIXES,
+  normalizeFileName,
   EMBED_DIM,
   MODE_LABELS,
   MAX_CHUNK_SIZE,
+  MAX_CHUNK_OVERLAP_PERCENT,
+  DEFAULT_CHUNK_OVERLAP_PERCENT,
   isSupportedFile,
   isChunkMode,
+  overlapFromPercent,
   validateChunkParams,
   buildSplitBody,
   buildEmbedBody,
+  embedProgressPercent,
+  readEmbedEvents,
   buildIngestBody,
   MAX_EMBED_CHUNKS,
   MAX_SEARCH_TOP_K,
@@ -18,7 +24,9 @@ const {
   ITEM_PAGE_SIZE,
   buildItemsQuery,
   MAX_BASE_NAME_LEN,
+  MAX_ITEMS_LIMIT,
   buildBasePath,
+  buildRenamePath,
   buildItemPath,
   buildBasePagePath,
   clampStep,
@@ -30,13 +38,25 @@ const {
   readError,
 } = require("../app/static/knowledge.js");
 
-test("支持 pdf/docx/txt/markdown，后缀大小写不敏感", () => {
+test("支持 pdf/docx/epub/txt/markdown，后缀大小写不敏感", () => {
   for (const suffix of SUPPORTED_SUFFIXES) {
     assert.strictEqual(isSupportedFile(`报告${suffix}`), true);
     assert.strictEqual(isSupportedFile(`报告${suffix.toUpperCase()}`), true);
   }
   assert.strictEqual(isSupportedFile("data.csv"), false);
   assert.strictEqual(isSupportedFile("noext"), false);
+});
+
+test("epub.zip 按 epub 处理并去掉多余的 .zip", () => {
+  assert.strictEqual(normalizeFileName("book.epub.zip"), "book.epub");
+  assert.strictEqual(normalizeFileName("book.EPUB.ZIP"), "book.EPUB");
+  assert.strictEqual(normalizeFileName("book.epub"), "book.epub");
+  assert.strictEqual(normalizeFileName("book.zip"), "book.zip");
+  assert.strictEqual(normalizeFileName("book.pdf.zip"), "book.pdf.zip");
+  assert.strictEqual(isSupportedFile("book.epub.zip"), true);
+  assert.strictEqual(isSupportedFile("book.EPUB.ZIP"), true);
+  assert.strictEqual(isSupportedFile("book.zip"), false);
+  assert.strictEqual(isSupportedFile("book.pdf.zip"), false);
 });
 
 test("embedding 维度与后端 bge-small-zh 一致", () => {
@@ -63,14 +83,30 @@ test("MAX_CHUNK_SIZE 与后端上限一致", () => {
   assert.strictEqual(MAX_CHUNK_SIZE, 8000);
 });
 
+test("Chunk Overlap 默认是 Size 的 50%，上限 99%", () => {
+  assert.strictEqual(DEFAULT_CHUNK_OVERLAP_PERCENT, 50);
+  assert.strictEqual(MAX_CHUNK_OVERLAP_PERCENT, 99);
+});
+
+test("Overlap 百分比换算为字符数并向下取整", () => {
+  assert.strictEqual(overlapFromPercent(800, 50), 400);
+  assert.strictEqual(overlapFromPercent(801, 50), 400);
+  assert.strictEqual(overlapFromPercent(800, 0), 0);
+  assert.strictEqual(overlapFromPercent(1, 99), 0);
+  assert.strictEqual(overlapFromPercent(800, 99), 792);
+});
+
 test("切分参数校验", () => {
-  assert.strictEqual(validateChunkParams(800, 100), null);
+  assert.strictEqual(validateChunkParams(800, 50), null);
+  assert.strictEqual(validateChunkParams(1, 0), null);
+  assert.strictEqual(validateChunkParams(1, 99), null);
   assert.match(validateChunkParams(0, 0), /Chunk Size/);
   assert.match(validateChunkParams(Number.NaN, 0), /Chunk Size/);
   assert.match(validateChunkParams(8001, 0), /8000/);
   assert.match(validateChunkParams(800, -1), /Chunk Overlap/);
-  assert.match(validateChunkParams(800, 100.5), /整数/);
-  assert.match(validateChunkParams(800, 800), /小于/);
+  assert.match(validateChunkParams(800, 50.5), /整数/);
+  assert.match(validateChunkParams(800, Number.NaN), /Chunk Overlap/);
+  assert.match(validateChunkParams(800, 100), /Chunk Overlap/);
 });
 
 test("切分请求体只带后端需要的字段", () => {
@@ -94,7 +130,82 @@ test("向量化请求体带来源与块", () => {
 });
 
 test("向量化块数上限与后端一致", () => {
-  assert.strictEqual(MAX_EMBED_CHUNKS, 500);
+  assert.strictEqual(MAX_EMBED_CHUNKS, 2500);
+});
+
+test("向量化进度映射到 75–90 区间", () => {
+  assert.strictEqual(embedProgressPercent(0, 10), 75);
+  assert.strictEqual(embedProgressPercent(5, 10), 83);
+  assert.strictEqual(embedProgressPercent(10, 10), 90);
+  assert.strictEqual(embedProgressPercent(12, 10), 90);
+  assert.strictEqual(embedProgressPercent(-1, 10), 75);
+  assert.strictEqual(embedProgressPercent(1, 0), 75);
+});
+
+test("readEmbedEvents 跨分片解析进度并返回最终结果", async () => {
+  const encoder = new TextEncoder();
+  const lines = [
+    JSON.stringify({ type: "progress", done: 1, total: 2 }),
+    JSON.stringify({ type: "progress", done: 2, total: 2 }),
+    JSON.stringify({
+      type: "done",
+      dim: 2,
+      count: 2,
+      chunks: [{ id: 0, vector: [1, 2], payload: { text: "a" } }],
+    }),
+  ];
+  const raw = encoder.encode(`${lines.join("\n")}\n`);
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(raw.slice(0, 7));
+      controller.enqueue(raw.slice(7, 25));
+      controller.enqueue(raw.slice(25));
+      controller.close();
+    },
+  });
+  const progress = [];
+
+  const result = await readEmbedEvents(body, (done, total) => {
+    progress.push([done, total]);
+  });
+
+  assert.deepStrictEqual(progress, [
+    [1, 2],
+    [2, 2],
+  ]);
+  assert.deepStrictEqual(result, {
+    dim: 2,
+    count: 2,
+    chunks: [{ id: 0, vector: [1, 2], payload: { text: "a" } }],
+  });
+});
+
+test("readEmbedEvents 传播服务端错误事件", async () => {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(
+        encoder.encode(`${JSON.stringify({ type: "error", detail: "模型未就绪" })}\n`)
+      );
+      controller.close();
+    },
+  });
+
+  await assert.rejects(readEmbedEvents(body), /模型未就绪/);
+});
+
+test("readEmbedEvents 缺少结束事件时报中断", async () => {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(
+        encoder.encode(`${JSON.stringify({ type: "progress", done: 1, total: 2 })}\n`)
+      );
+      controller.close();
+    },
+  });
+
+  await assert.rejects(readEmbedEvents(body), /向量化连接中断/);
 });
 
 test("入库请求体带来源与向量点", () => {
@@ -132,6 +243,11 @@ test("知识条目每页条数与后端默认一致", () => {
   assert.strictEqual(ITEM_PAGE_SIZE, 20);
 });
 
+test("查看全部条目每页上限与后端一致", () => {
+  assert.strictEqual(MAX_ITEMS_LIMIT, 100);
+  assert.strictEqual(buildItemsQuery(MAX_ITEMS_LIMIT, null), "?limit=100");
+});
+
 test("知识条目查询串带 limit 与可选 offset", () => {
   assert.strictEqual(buildItemsQuery(20, null), "?limit=20");
   assert.strictEqual(buildItemsQuery(20, ""), "?limit=20");
@@ -161,6 +277,10 @@ test("知识库路径按段编码名称", () => {
   assert.strictEqual(
     buildBasePath("产品 库"),
     "/api/knowledge/bases/%E4%BA%A7%E5%93%81%20%E5%BA%93"
+  );
+  assert.strictEqual(
+    buildRenamePath("产品 库"),
+    "/api/knowledge/bases/%E4%BA%A7%E5%93%81%20%E5%BA%93/rename"
   );
   const uuid = "8f14e45f-ceea-467f-a62e-0b8f0e5f9a11";
   assert.strictEqual(

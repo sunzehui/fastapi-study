@@ -1,14 +1,16 @@
+import json
 import logging
 from pathlib import Path
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi.responses import StreamingResponse
 from qdrant_client.models import PointStruct
 from starlette.concurrency import run_in_threadpool
 
 from ..rag.chunker import split_text
 from ..rag.embedding import EMBED_DIM, embed_texts
-from ..rag.parsers import SUPPORTED_SUFFIXES, parse_bytes
+from ..rag.parsers import SUPPORTED_SUFFIXES, normalize_filename, parse_bytes
 from ..rag.pipeline import retrieve
 from ..rag.store import (
     clear_points,
@@ -19,6 +21,7 @@ from ..rag.store import (
     drop_collection,
     list_collections,
     list_points,
+    rename_collection,
     upsert,
 )
 from ..schema.knowledge import (
@@ -34,6 +37,7 @@ from ..schema.knowledge import (
     IngestRequest,
     IngestResult,
     ItemsResult,
+    RenameBaseRequest,
     SearchRequest,
     SearchResult,
     SplitRequest,
@@ -47,11 +51,12 @@ router = APIRouter(prefix="/api/knowledge", tags=["knowledge"])
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_SPLIT_CHUNKS = 10000
+EMBED_BATCH_SIZE = 16
 
 
 @router.post("/upload", response_model=UploadResult)
 async def upload(file: UploadFile = File(...)):
-    name = file.filename or ""
+    name = normalize_filename(file.filename or "")
     suffix = Path(name).suffix.lower()
     if suffix not in SUPPORTED_SUFFIXES:
         raise HTTPException(
@@ -121,15 +126,74 @@ def embed(body: EmbedTextsRequest):
     return {
         "dim": len(vectors[0]),
         "count": len(vectors),
-        "chunks": [
-            PointStruct(
-                id=chunk.index,
-                vector=vector,
-                payload={"source": body.source, "text": chunk.text},
-            )
-            for chunk, vector in zip(body.chunks, vectors, strict=True)
-        ],
+        "chunks": _build_points(body.source, body.chunks, vectors),
     }
+
+
+def _build_points(
+    source: str, chunks: list, vectors: list[list[float]]
+) -> list[PointStruct]:
+    return [
+        PointStruct(
+            id=chunk.index,
+            vector=vector,
+            payload={"source": source, "text": chunk.text},
+        )
+        for chunk, vector in zip(chunks, vectors, strict=True)
+    ]
+
+
+def _embed_event(payload: dict) -> str:
+    return json.dumps(payload, ensure_ascii=False) + "\n"
+
+
+@router.post("/embed/stream")
+async def embed_stream(body: EmbedTextsRequest):
+    async def events():
+        chunks = body.chunks
+        total = len(chunks)
+        if total == 0:
+            yield _embed_event(
+                {"type": "done", "dim": EMBED_DIM, "count": 0, "chunks": []}
+            )
+            return
+
+        points: list[PointStruct] = []
+        dim = EMBED_DIM
+        for start in range(0, total, EMBED_BATCH_SIZE):
+            batch = chunks[start : start + EMBED_BATCH_SIZE]
+            try:
+                vectors = await run_in_threadpool(
+                    embed_texts, [chunk.text for chunk in batch]
+                )
+            except ValueError as exc:
+                yield _embed_event({"type": "error", "detail": str(exc)})
+                return
+            except Exception:
+                logger.exception("向量化失败：%s", body.source)
+                yield _embed_event({"type": "error", "detail": "向量化失败"})
+                return
+            if vectors:
+                dim = len(vectors[0])
+            points.extend(_build_points(body.source, batch, vectors))
+            yield _embed_event(
+                {"type": "progress", "done": len(points), "total": total}
+            )
+
+        yield _embed_event(
+            {
+                "type": "done",
+                "dim": dim,
+                "count": len(points),
+                "chunks": [point.model_dump() for point in points],
+            }
+        )
+
+    return StreamingResponse(
+        events(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post("/bases/{name}/ingest", response_model=IngestResult)
@@ -174,6 +238,20 @@ def create_base(body: CreateBaseRequest):
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
     return {"name": body.name, "count": 0}
+
+
+@router.post("/bases/{name}/rename", response_model=BaseInfo)
+def rename_base(name: str, body: RenameBaseRequest):
+    _require_collection(name)
+    if body.name == name:
+        return {"name": name, "count": count_points(collection=name)}
+    try:
+        count = rename_collection(name, body.name)
+    except ValueError as exc:
+        message = str(exc)
+        status = 404 if message == "知识库不存在" else 409
+        raise HTTPException(status_code=status, detail=message) from None
+    return {"name": body.name, "count": count}
 
 
 @router.delete("/bases/{name}", response_model=DeleteResult)

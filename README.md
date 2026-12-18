@@ -1,9 +1,131 @@
-完成接口：POST /api/chat 普通对话；POST /api/chat/stream 流式对话；GET /api/health 健康检查。
+# FastAPI Study — LLM 对话与知识库问答服务
 
-验收标准：使用 FastAPI 封装一个 LLM API，支持
-- 参数校验、
-- 异常处理、
-- 流式输出，
-- 并能连接 MySQL。
+用 FastAPI 封装的 LLM 对话应用：支持多轮会话持久化、Agent 切换、工具调用与写操作确认、调用日志后台，以及多知识库 RAG（上传解析 → 切分 → 向量化 → 入库 → 检索）和聊天时调用所选知识库检索并润色回答。
 
-RAG 环境骨架（解析/切分/Embedding/Qdrant，完整流程待实现）：[docs/rag-environment.md](docs/rag-environment.md)
+## 功能
+
+- **对话**：普通（`POST /api/chat`）与流式（`POST /api/chat/stream`，SSE）两种模式；参数校验、上下文长度限制与异常处理。
+- **会话管理**：会话/消息落库（SQLite 或 MySQL），绑定 Agent，支持列表、新建、详情、删除。
+- **Agent**：
+  - `ledger` 账本助手（默认）：进销存记账、查询与改删；写操作先生成待确认记录，由用户确认或取消。
+  - `general` 通用助手：不调用工具，直接回答一般问题。
+- **知识库**：
+  - 多知识库管理（列表、新建、删除），知识库名即 Qdrant 集合名，数据互相隔离。
+  - 入库流程：上传解析（PDF / Word / TXT / Markdown / EPUB，由 Docling 转换为 Markdown 文本）→ 切分（定长 / 按行 / 按段）→ 向量化 → 写入。
+  - 条目浏览（游标分页）、单条删除、整库清空、库内检索预览。
+  - 知识库页面 `/knowledge`（列表）、`/knowledge/new`（新建）、`/knowledge/base/{name}`（入库与条目管理）。
+- **聊天接入知识库**：输入框左下角「知识库」按钮可多选（最多 5 个），选择结果保存在本地；发送时后端校验知识库存在后逐库检索、按相似度合并排序，把命中片段与「依据资料润色回答、标注来源、不编造」的要求注入系统提示。回答上方展示可展开的知识卡片（来源、所属库、相似度、片段），用户消息下方标注所用知识库。流式与非流式均支持。
+- **调用日志后台**：`/admin` 查看每次 LLM 调用（含工具调用的多轮）的请求消息、响应、工具调用、token 用量、耗时与错误，支持按会话、模型、状态、时间筛选。
+
+## 快速开始
+
+环境：Python 3.14+、[uv](https://docs.astral.sh/uv/)；前端测试需要 Node.js。
+
+```bash
+uv sync
+
+# 在项目根目录准备 .env（见下方「配置」）
+uv run uvicorn app.main:app --reload
+```
+
+启动后访问：
+
+| 地址 | 说明 |
+| --- | --- |
+| http://127.0.0.1:8000/ | 聊天页 |
+| http://127.0.0.1:8000/knowledge | 知识库列表 |
+| http://127.0.0.1:8000/knowledge/new | 新建知识库 |
+| http://127.0.0.1:8000/knowledge/base/{name} | 知识库入库与条目管理 |
+| http://127.0.0.1:8000/admin | LLM 调用日志 |
+| http://127.0.0.1:8000/docs | OpenAPI 文档 |
+
+## 配置
+
+在项目根目录创建 `.env`：
+
+| 变量 | 必填 | 说明 |
+| --- | --- | --- |
+| `BASE_URL` | 是 | OpenAI 兼容接口地址 |
+| `API_KEY` | 是 | 接口密钥 |
+| `MODEL` | 是 | 模型名 |
+| `DATABASE_URL` | 是 | 数据库连接串，例如 `sqlite:///./app.db` 或 `mysql+pymysql://user:pass@host/db` |
+
+RAG 相关配置有默认值，可选覆盖：
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `RAG_QDRANT_PATH` | `.qdrant` | 嵌入式 Qdrant 本地数据目录 |
+| `RAG_COLLECTION` | `knowledge` | 缺省集合名（脚本兼容用，页面按知识库名访问） |
+| `RAG_EMBED_MODEL` | `BAAI/bge-small-zh-v1.5` | fastembed 本地向量模型，首次调用会下载模型文件 |
+| `RAG_CHUNK_SIZE` | `800` | 默认切分块长度（字符） |
+| `RAG_CHUNK_OVERLAP` | `400` | 默认切分重叠长度（默认 Size 800 的 50%） |
+| `RAG_TOP_K` | `5` | 默认检索返回条数 |
+
+## 主要接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/api/health` | 健康检查 |
+| `POST` | `/api/chat` | 对话；请求 `{q, messages, session_id, knowledge_bases?}`，返回 `{role, content, pending, knowledge?}` |
+| `POST` | `/api/chat/stream` | 流式对话；SSE 推送 `content` 增量、`tools`、`pending`、`knowledge`（首帧，若选了知识库）、`error`，以 `[DONE]` 结束 |
+| `GET` / `POST` | `/api/sessions` | 会话列表 / 新建会话（可指定 `agent`） |
+| `GET` / `DELETE` | `/api/sessions/{id}` | 会话详情 / 删除会话 |
+| `GET` | `/api/agents` | Agent 列表 |
+| `POST` | `/api/ledger/pending/{id}/confirm` | 确认待执行的写操作 |
+| `POST` | `/api/ledger/pending/{id}/cancel` | 取消待执行的写操作 |
+| `GET` | `/api/admin/llm-logs` | LLM 调用日志列表（筛选：`session_id`、`model`、`status`、`start`、`end`、分页） |
+| `GET` | `/api/admin/llm-logs/{id}` | 调用日志详情 |
+| `POST` | `/api/knowledge/upload` | 上传并解析文件（返回纯文本） |
+| `POST` | `/api/knowledge/split` | 切分文本 |
+| `POST` | `/api/knowledge/embed` | 批量向量化，生成待写入的点 |
+| `POST` | `/api/knowledge/embed/stream` | 流式向量化（NDJSON）：按批推送 `progress`（`done`/`total`），以 `done` 或 `error` 结束 |
+| `GET` / `POST` | `/api/knowledge/bases` | 知识库列表（含块数）/ 新建知识库 |
+| `POST` | `/api/knowledge/bases/{name}/rename` | 知识库改名 `{name}`（迁移全部点到新集合）；重名 409 |
+| `DELETE` | `/api/knowledge/bases/{name}` | 删除知识库（不可恢复） |
+| `POST` | `/api/knowledge/bases/{name}/ingest` | 把向量化结果写入指定知识库 |
+| `POST` | `/api/knowledge/bases/{name}/search` | 在指定知识库内检索 |
+| `GET` | `/api/knowledge/bases/{name}/items` | 条目分页列表 |
+| `DELETE` | `/api/knowledge/bases/{name}/items` | 清空指定知识库（保留库） |
+| `DELETE` | `/api/knowledge/bases/{name}/items/{id}` | 删除单条知识块 |
+
+## 项目结构
+
+```text
+app/
+  main.py            # FastAPI 入口、页面路由与静态资源挂载
+  api/               # 路由：chat / session / knowledge / admin / health
+  agents/            # Agent 抽象、注册表、通用助手、账本助手（ledger 含模型/工具/接口）
+  core/              # 配置（.env）与数据库
+  model/             # SQLModel 表：会话、消息、LLM 调用日志等
+  schema/            # Pydantic 请求/响应模型
+  service/           # LLM 调用与流式事件、会话落库、工具归一化、聊天知识库检索编排、日志记录
+  rag/               # 解析、切分、本地 embedding、Qdrant 读写、检索流程
+  templates/         # Jinja2 页面：聊天、知识库列表/新建/详情、日志后台
+  static/            # 前端 JS/CSS（chat、knowledge、knowledge-picker、sessions、markdown、sse 等）
+tests/               # pytest 后端测试 + node:test 前端测试
+docs/                # RAG 环境说明与各功能设计/计划文档
+scripts/             # rag_env_check.py 环境自检脚本
+```
+
+## 测试
+
+```bash
+# 后端
+PYTHONPATH=. uv run --with pytest pytest -q
+
+# 前端（纯函数与模块逻辑）
+node --test tests/*.test.js
+```
+
+## 文档
+
+- [docs/rag-environment.md](docs/rag-environment.md)：RAG 环境骨架、已实现环节与自检脚本
+- `docs/superpowers/specs/`、`docs/superpowers/plans/`：会话持久化、日志后台、账本 Agent、知识库预览、多知识库等设计与实施记录
+
+## 已知限制
+
+- 嵌入式 Qdrant 使用本地目录，同一路径同一时间只允许一个进程打开，不适用于多 worker 部署。
+- 文档解析：md / pdf / docx / epub 走 Docling，`.txt` 直接按 UTF-8 读取；Docling 首次解析 PDF 时需联网下载版面等模型（缓存在 Hugging Face 缓存目录），后续复用。PDF 流水线默认走 CPU（`DOCLING_DEVICE` 可覆盖，例如 `cuda`），避免 macOS 上 MPS 崩溃。
+- fastembed 首次调用需联网下载模型；离线环境需提前准备模型缓存。
+- 检索仅按向量相似度排序取 `top_k`，暂无相关性阈值或重排序。
+- 页面与接口没有鉴权，适合本地学习与演示使用。

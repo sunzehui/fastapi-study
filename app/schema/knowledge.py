@@ -51,7 +51,7 @@ class SplitResult(BaseModel):
     chunks: list[ChunkItem]
 
 
-MAX_EMBED_CHUNKS = 500
+MAX_EMBED_CHUNKS = 2500
 MAX_EMBED_TEXT = 1_000_000
 
 
@@ -181,6 +181,15 @@ def _clean_base_name(value: str) -> str:
 
 
 class CreateBaseRequest(BaseModel):
+    name: str
+
+    @field_validator("name")
+    @classmethod
+    def _valid_name(cls, value: str) -> str:
+        return _clean_base_name(value)
+
+
+class RenameBaseRequest(BaseModel):
     name: str
 
     @field_validator("name")

@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -27,6 +29,56 @@ def test_upload_txt_returns_parsed_text():
         "chars": 7,
         "text": "第一行\n第二行",
     }
+
+
+def _epub_bytes() -> bytes:
+    import io
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("mimetype", "application/epub+zip")
+        archive.writestr(
+            "META-INF/container.xml",
+            """<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>""",
+        )
+        archive.writestr(
+            "OEBPS/content.opf",
+            """<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">x</dc:identifier><dc:title>测试书</dc:title><dc:language>zh</dc:language></metadata>
+<manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest>
+<spine><itemref idref="c1"/></spine></package>""",
+        )
+        archive.writestr(
+            "OEBPS/ch1.xhtml",
+            """<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>一</title></head><body><h1>第一章</h1><p>内容一</p></body></html>""",
+        )
+    return buffer.getvalue()
+
+
+def test_upload_epub_returns_chapter_markdown():
+    response = client.post(
+        "/api/knowledge/upload",
+        files={"file": ("book.epub", _epub_bytes(), "application/epub+zip")},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["text"] == "# 第一章\n\n内容一"
+
+
+def test_upload_epub_zip_renames_to_epub():
+    response = client.post(
+        "/api/knowledge/upload",
+        files={"file": ("book.epub.zip", _epub_bytes(), "application/zip")},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["name"] == "book.epub"
+    assert response.json()["text"] == "# 第一章\n\n内容一"
 
 
 def test_upload_rejects_unsupported_suffix():
@@ -319,6 +371,99 @@ def test_embed_reports_value_error_as_400(monkeypatch):
 
     assert response.status_code == 400
     assert response.json()["detail"] == "模型未就绪"
+
+
+def _embed_events(response) -> list[dict]:
+    return [
+        json.loads(line)
+        for line in response.text.splitlines()
+        if line.strip()
+    ]
+
+
+def test_embed_stream_reports_progress_per_batch(monkeypatch):
+    calls = []
+
+    def fake_embed(texts):
+        calls.append(texts)
+        return [[float(len(text)), 1.0] for text in texts]
+
+    monkeypatch.setattr(knowledge, "embed_texts", fake_embed)
+    monkeypatch.setattr(knowledge, "EMBED_BATCH_SIZE", 2)
+
+    response = client.post(
+        "/api/knowledge/embed/stream",
+        json={
+            "source": "note.txt",
+            "chunks": [_chunk(index, "abc") for index in range(5)],
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/x-ndjson")
+    assert calls == [["abc", "abc"], ["abc", "abc"], ["abc"]]
+    events = _embed_events(response)
+    assert events[:-1] == [
+        {"type": "progress", "done": 2, "total": 5},
+        {"type": "progress", "done": 4, "total": 5},
+        {"type": "progress", "done": 5, "total": 5},
+    ]
+    assert events[-1] == {
+        "type": "done",
+        "dim": 2,
+        "count": 5,
+        "chunks": [
+            {
+                "id": index,
+                "vector": [3.0, 1.0],
+                "payload": {"source": "note.txt", "text": "abc"},
+            }
+            for index in range(5)
+        ],
+    }
+
+
+def test_embed_stream_empty_chunks_skips_model(monkeypatch):
+    def fail(_texts):
+        raise AssertionError("空块不应调用 embedding")
+
+    monkeypatch.setattr(knowledge, "embed_texts", fail)
+
+    response = client.post("/api/knowledge/embed/stream", json={"chunks": []})
+
+    assert response.status_code == 200
+    assert _embed_events(response) == [
+        {"type": "done", "dim": 512, "count": 0, "chunks": []}
+    ]
+
+
+def test_embed_stream_emits_error_event_on_value_error(monkeypatch):
+    def fake_embed(_texts):
+        raise ValueError("模型未就绪")
+
+    monkeypatch.setattr(knowledge, "embed_texts", fake_embed)
+
+    response = client.post(
+        "/api/knowledge/embed/stream",
+        json={"source": "note.txt", "chunks": [_chunk(0, "ab")]},
+    )
+
+    assert response.status_code == 200
+    assert _embed_events(response) == [
+        {"type": "error", "detail": "模型未就绪"}
+    ]
+
+
+def test_embed_stream_rejects_too_many_chunks():
+    limit = knowledge_schema.MAX_EMBED_CHUNKS
+
+    response = client.post(
+        "/api/knowledge/embed/stream",
+        json={"chunks": [_chunk(index, "a") for index in range(limit + 1)]},
+    )
+
+    assert response.status_code == 422
+    assert "块数" in response.json()["detail"][0]["msg"]
 
 
 def _point(index: int, text: str, dim: int = 512) -> dict:
@@ -725,6 +870,66 @@ def test_create_base_rejects_bad_name():
     bad_names = ["", "x" * (knowledge_schema.MAX_BASE_NAME_LEN + 1), "a/b"]
     for name in bad_names:
         response = client.post("/api/knowledge/bases", json={"name": name})
+        assert response.status_code == 422
+
+
+def test_rename_base_returns_new_name_and_count(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        knowledge,
+        "rename_collection",
+        lambda old, new: calls.append((old, new)) or 5,
+    )
+
+    response = client.post(
+        "/api/knowledge/bases/旧库/rename", json={"name": "  新库  "}
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"name": "新库", "count": 5}
+    assert calls == [("旧库", "新库")]
+
+
+def test_rename_base_same_name_skips_migration(monkeypatch):
+    def fail(_old, _new):
+        raise AssertionError("同名不应迁移集合")
+
+    monkeypatch.setattr(knowledge, "rename_collection", fail)
+    monkeypatch.setattr(knowledge, "count_points", lambda *, collection: 3)
+
+    response = client.post("/api/knowledge/bases/产品库/rename", json={"name": "产品库"})
+
+    assert response.status_code == 200
+    assert response.json() == {"name": "产品库", "count": 3}
+
+
+def test_rename_base_conflict_returns_409(monkeypatch):
+    def fail(_old, _new):
+        raise ValueError("知识库已存在")
+
+    monkeypatch.setattr(knowledge, "rename_collection", fail)
+
+    response = client.post("/api/knowledge/bases/产品库/rename", json={"name": "已有库"})
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "知识库已存在"
+
+
+def test_rename_base_missing_returns_404(monkeypatch):
+    monkeypatch.setattr(knowledge, "collection_exists", lambda name: False)
+
+    response = client.post("/api/knowledge/bases/nope/rename", json={"name": "新库"})
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "知识库不存在"
+
+
+def test_rename_base_rejects_bad_name():
+    bad_names = ["", "x" * (knowledge_schema.MAX_BASE_NAME_LEN + 1), "a/b"]
+    for name in bad_names:
+        response = client.post(
+            "/api/knowledge/bases/产品库/rename", json={"name": name}
+        )
         assert response.status_code == 422
 
 

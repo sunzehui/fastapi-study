@@ -51,6 +51,57 @@ def create_collection(name: str, *, client: QdrantClient | None = None) -> None:
     )
 
 
+def rename_collection(
+    old: str, new: str, *, client: QdrantClient | None = None
+) -> int:
+    """把集合改名为新名称，保留全部点的 id、向量与 payload，返回迁移的点数。
+
+    本地 Qdrant 不支持直接重命名集合：新建目标集合并分批迁移点，
+    全部成功后再删除旧集合；中途失败会删除目标集合并保留原集合。
+    """
+    client = client or get_client()
+    if not client.collection_exists(old):
+        raise ValueError("知识库不存在")
+    if client.collection_exists(new):
+        raise ValueError("知识库已存在")
+    client.create_collection(
+        collection_name=new,
+        vectors_config=VectorParams(size=EMBED_DIM, distance=Distance.COSINE),
+    )
+    written = 0
+    try:
+        offset: int | str | None = None
+        while True:
+            records, offset = client.scroll(
+                collection_name=old,
+                limit=256,
+                offset=offset,
+                with_payload=True,
+                with_vectors=True,
+            )
+            if not records:
+                break
+            client.upsert(
+                collection_name=new,
+                points=[
+                    PointStruct(
+                        id=record.id,
+                        vector=record.vector,
+                        payload=record.payload,
+                    )
+                    for record in records
+                ],
+            )
+            written += len(records)
+            if offset is None:
+                break
+    except Exception:
+        client.delete_collection(new)
+        raise
+    client.delete_collection(old)
+    return written
+
+
 def drop_collection(name: str, *, client: QdrantClient | None = None) -> bool:
     client = client or get_client()
     if not client.collection_exists(name):

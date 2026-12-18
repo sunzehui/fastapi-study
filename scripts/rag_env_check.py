@@ -19,7 +19,7 @@ from app.rag.store import ensure_collection, get_client, search
 
 
 def main() -> None:
-    for package in ("pypdf", "python-docx", "qdrant-client", "fastembed", "onnxruntime"):
+    for package in ("docling", "python-docx", "qdrant-client", "fastembed", "onnxruntime"):
         print(f"{package:<14} {version(package)}")
     print(f"model          {config.rag_embed_model}")
     print(f"qdrant path    {Path(config.rag_qdrant_path).resolve()}")

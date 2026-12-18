@@ -9,7 +9,7 @@
 
 | 环节 | 实现情况 |
 | --- | --- |
-| 文档解析 PDF / Word / TXT / Markdown | 可用：`app/rag/parsers.py` |
+| 文档解析 PDF / Word / TXT / Markdown / EPUB | 可用：`app/rag/parsers.py`，md/pdf/docx/epub 由 Docling 转为 Markdown，txt 直接读取 |
 | 文本切分 Chunk Size / Overlap | 可用：固定长度 / 按换行 / 按段落，`app/rag/chunker.py` |
 | Embedding 文本向量化 | 可用：`app/rag/embedding.py`（本地 fastembed），已接入预览页 |
 | 向量数据库 Qdrant | 可用：`app/rag/store.py`（嵌入式本地库），已接入预览入库 |
@@ -24,10 +24,14 @@
 
 通过 `uv add` 安装（已写入 `pyproject.toml` / `uv.lock`）：
 
-- `pypdf`：PDF 文本提取
-- `python-docx`：Word（.docx）解析
+- `docling`：PDF / Word / Markdown / EPUB 解析，统一导出 Markdown
+- `python-docx`：测试中构造 .docx 样例（Docling 的 DOCX 后端也依赖它）
 - `qdrant-client`：向量库客户端，本地模式无需 Docker
 - `fastembed` + `onnxruntime`：本地 embedding 推理
+
+`uv` 约束 `opencv-python-headless<5.1`：5.1 的 macOS wheel 要求 macOS 15+，macOS 14 会回退源码编译并失败。
+
+Docling 首次解析 PDF 会联网下载版面/表格等模型到 Hugging Face 缓存目录；后续复用。PDF 流水线默认使用 CPU（通过环境变量 `DOCLING_DEVICE` 可覆盖，如 `cuda`），因为 macOS 上自动选择的 MPS 会触发 torch 崩溃。仅解析 md/docx/epub 时使用无模型后端，不下载模型。
 
 模型：`BAAI/bge-small-zh-v1.5`，512 维，ONNX。首次真正加载才下载（约 100MB），缓存在 `~/.cache/fastembed`。
 
@@ -41,7 +45,7 @@
 | `rag_collection` | `RAG_COLLECTION` | `knowledge`（缺省库名，仅脚本与旧调用兼容） |
 | `rag_embed_model` | `RAG_EMBED_MODEL` | `BAAI/bge-small-zh-v1.5` |
 | `rag_chunk_size` | `RAG_CHUNK_SIZE` | `800` |
-| `rag_chunk_overlap` | `RAG_CHUNK_OVERLAP` | `100` |
+| `rag_chunk_overlap` | `RAG_CHUNK_OVERLAP` | `400`（默认 Size 的 50%） |
 | `rag_top_k` | `RAG_TOP_K` | `5` |
 
 `.qdrant/` 已加入 `.gitignore`。
@@ -51,7 +55,7 @@
 ```
 app/rag/
   __init__.py
-  parsers.py     parse_document(path) -> str          支持 .txt/.md/.markdown/.pdf/.docx
+  parsers.py     parse_document(path) -> str          支持 .txt/.md/.markdown/.pdf/.docx/.epub（Docling 懒加载复用）
   chunker.py     split_text(text, *, size, overlap, mode, max_chunks)   fixed / line / paragraph
   embedding.py   get_embedder() / embed_texts() / embed_query()  懒加载 singleton
   store.py       get_client() / list_collections() / create_collection() / drop_collection() / collection_exists() / ensure_collection()
@@ -81,6 +85,8 @@ HF_ENDPOINT=https://hf-mirror.com uv run python scripts/rag_env_check.py
 ## 注意事项
 
 - 嵌入式 Qdrant 同一路径同一时间只允许一个进程打开；跑自检脚本前先停掉占用 `.qdrant/` 的服务。
+- Docling 首次导入较慢（含 torch）；`parsers.py` 延迟到首次解析非 txt 文件时才导入并复用同一个 `DocumentConverter` 实例。
+- PDF 首次解析会下载 Docling 模型，需联网；下载慢时可设置 `HF_ENDPOINT=https://hf-mirror.com`。
 - 本地模式适合学习与单机实验；多进程/多实例部署时改为 Qdrant 服务端，只换 `get_client()` 的构造方式。
 - 切分支持三种模式：`fixed` 字符窗口；`line` 按 `\n` 拆行；`paragraph` 按空行拆段。后两者先把相邻行/段合并到 Chunk Size 以内，单个行/段超长时再按字符窗口切分。
 - 分隔符模式的 Overlap 按完整行/段回带，不把行/段切半；能装进预算的尾部单元才会重复。
@@ -90,12 +96,13 @@ HF_ENDPOINT=https://hf-mirror.com uv run python scripts/rag_env_check.py
 
 ## 知识库预览接口
 
-知识库页的上传解析、切分、向量化、写入 Qdrant、检索与知识条目面板均已接真实后端，检索区与条目面板在页面底部。
+知识库页的上传解析、切分、向量化、写入 Qdrant、检索与知识条目面板均已接真实后端，检索区与条目面板在页面底部。详情页顶部提供「改名」「召回」「查看全部条目」快捷入口：改名就地提交并更新地址栏；条目区支持分页「加载更多」以及按每页 100 条拉取全部条目。
 
 | 接口 | 说明 |
 | --- | --- |
 | `GET /api/knowledge/bases` | 列出知识库与块数：`{bases:[{name, count}]}` |
 | `POST /api/knowledge/bases` | `{name}`，创建空库；重名 409，非法名 422 |
+| `POST /api/knowledge/bases/{name}/rename` | `{name}`，改名为新名称；本地 Qdrant 通过新建集合、迁移点、删除旧集合实现，保留点的 id/向量/payload；重名 409，新名称非法 422 |
 | `DELETE /api/knowledge/bases/{name}` | 删除整个库，返回 `{deleted: n}`（删前块数）；不存在 404 |
 | `POST /api/knowledge/bases/{name}/ingest` | 把 `/embed` 返回的点写入指定库 |
 | `POST /api/knowledge/bases/{name}/search` | 只检索指定库，返回 `{count, hits}` |
@@ -105,6 +112,7 @@ HF_ENDPOINT=https://hf-mirror.com uv run python scripts/rag_env_check.py
 | `POST /api/knowledge/upload` | 上传解析（与库无关） |
 | `POST /api/knowledge/split` | 切分（与库无关） |
 | `POST /api/knowledge/embed` | 向量化（与库无关） |
+| `POST /api/knowledge/embed/stream` | 流式向量化（与库无关）：每批 16 块推送 NDJSON `progress` 事件，最后推送包含 `chunks` 的 `done` 事件；失败推送 `error` 事件。知识库页入库流程用该接口驱动向量化进度条 |
 
 作用域接口在库不存在时统一返回 404 `知识库不存在`；`upload` / `split` / `embed` 路径与行为保持不变。
 

@@ -1,4 +1,5 @@
 import tempfile
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -10,7 +11,7 @@ from app.core.config import config
 from app.rag import pipeline
 from app.rag.chunker import split_text
 from app.rag.embedding import EMBED_DIM
-from app.rag.parsers import parse_bytes, parse_document
+from app.rag.parsers import normalize_filename, parse_bytes, parse_document
 from app.rag.store import (
     clear_points,
     collection_exists,
@@ -21,6 +22,7 @@ from app.rag.store import (
     ensure_collection,
     list_collections,
     list_points,
+    rename_collection,
     search,
     upsert,
 )
@@ -39,7 +41,7 @@ def test_parse_txt_and_markdown(tmp_path):
     md.write_text("# 标题\n正文", encoding="utf-8")
 
     assert parse_document(txt) == "你好\nworld"
-    assert parse_document(md) == "# 标题\n正文"
+    assert parse_document(md) == "# 标题\n\n正文"
 
 
 def test_parse_docx(tmp_path):
@@ -50,6 +52,57 @@ def test_parse_docx(tmp_path):
     document.save(path)
 
     assert parse_document(path) == "第一段\n\n第二段"
+
+
+def _write_epub(path: Path) -> None:
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("mimetype", "application/epub+zip")
+        archive.writestr(
+            "META-INF/container.xml",
+            """<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>""",
+        )
+        archive.writestr(
+            "OEBPS/content.opf",
+            """<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">x</dc:identifier><dc:title>测试书</dc:title><dc:language>zh</dc:language></metadata>
+<manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="ch2.xhtml" media-type="application/xhtml+xml"/></manifest>
+<spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>""",
+        )
+        archive.writestr(
+            "OEBPS/ch1.xhtml",
+            """<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>一</title></head><body><h1>第一章</h1><p>内容一</p></body></html>""",
+        )
+        archive.writestr(
+            "OEBPS/ch2.xhtml",
+            """<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>二</title></head><body><h1>第二章</h1><p>内容二</p></body></html>""",
+        )
+
+
+def test_parse_epub(tmp_path):
+    path = tmp_path / "book.epub"
+    _write_epub(path)
+
+    assert parse_document(path) == "# 第一章\n\n内容一\n\n# 第二章\n\n内容二"
+
+
+def test_parse_bytes_accepts_epub_zip_name(tmp_path):
+    path = tmp_path / "book.epub"
+    _write_epub(path)
+
+    assert parse_bytes("book.epub.zip", path.read_bytes()) == (
+        "# 第一章\n\n内容一\n\n# 第二章\n\n内容二"
+    )
+
+
+def test_normalize_filename_for_epub_zip():
+    assert normalize_filename("book.epub.zip") == "book.epub"
+    assert normalize_filename("book.EPUB.ZIP") == "book.EPUB"
+    assert normalize_filename("book.zip") == "book.zip"
+    assert normalize_filename("book.pdf.zip") == "book.pdf.zip"
 
 
 def test_parse_unsupported_suffix(tmp_path):
@@ -554,5 +607,58 @@ def test_scoped_delete_and_clear_only_touch_target_collection(tmp_path):
         assert clear_points(client=client) == 1
         assert count_points(client=client) == 0
         assert count_points(collection="other", client=client) == 1
+    finally:
+        client.close()
+
+
+def test_rename_collection_moves_points_and_preserves_data(tmp_path):
+    client = QdrantClient(path=str(tmp_path / "bases-rename"))
+    try:
+        create_collection("alpha", client=client)
+        first_id = "8f14e45f-ceea-467f-a62e-0b8f0e5f9a11"
+        second_id = "8f14e45f-ceea-467f-a62e-0b8f0e5f9a12"
+        points = [
+            PointStruct(
+                id=first_id, vector=_unit(0), payload={"text": "甲", "index": 0}
+            ),
+            PointStruct(
+                id=second_id, vector=_unit(1), payload={"text": "乙", "index": 1}
+            ),
+        ]
+        upsert(points, collection="alpha", client=client)
+
+        assert rename_collection("alpha", "beta", client=client) == 2
+        assert list_collections(client=client) == ["beta"]
+        assert collection_exists("alpha", client=client) is False
+        assert count_points(collection="beta", client=client) == 2
+        records, next_offset = list_points(10, collection="beta", client=client)
+        assert next_offset is None
+        assert [record.id for record in records] == [first_id, second_id]
+        assert [record.payload for record in records] == [
+            {"text": "甲", "index": 0},
+            {"text": "乙", "index": 1},
+        ]
+        data = client.retrieve(
+            collection_name="beta",
+            ids=[first_id, second_id],
+            with_vectors=True,
+        )
+        vectors = {record.id: record.vector for record in data}
+        assert vectors[first_id] == pytest.approx(_unit(0))
+        assert vectors[second_id] == pytest.approx(_unit(1))
+    finally:
+        client.close()
+
+
+def test_rename_collection_rejects_missing_source_and_existing_target(tmp_path):
+    client = QdrantClient(path=str(tmp_path / "bases-rename-err"))
+    try:
+        create_collection("alpha", client=client)
+        create_collection("beta", client=client)
+        with pytest.raises(ValueError, match="已存在"):
+            rename_collection("alpha", "beta", client=client)
+        with pytest.raises(ValueError, match="不存在"):
+            rename_collection("missing", "gamma", client=client)
+        assert list_collections(client=client) == ["alpha", "beta"]
     finally:
         client.close()

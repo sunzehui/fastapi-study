@@ -33,10 +33,20 @@
             <p id="base-meta" class="param-hint" hidden></p>
           </div>
           <div class="panel-actions">
+            <button id="base-rename" class="ghost" type="button" disabled>改名</button>
+            <button id="base-recall" class="ghost" type="button" disabled>召回</button>
+            <button id="base-items-all" class="ghost" type="button" disabled>查看全部条目</button>
             <a class="ghost link-button" href="/knowledge">返回知识库列表</a>
             <button id="base-delete" class="ghost danger" type="button" disabled>删除当前库</button>
           </div>
         </div>
+        <form id="rename-form" class="base-name-row rename-form" hidden novalidate>
+          <label class="sr-only" for="rename-input">新的知识库名称</label>
+          <input id="rename-input" class="base-name" type="text" maxlength="32" autocomplete="off" placeholder="输入新的知识库名称">
+          <button id="rename-save" class="primary" type="submit">保存</button>
+          <button id="rename-cancel" class="ghost" type="button">取消</button>
+        </form>
+        <p id="rename-error" class="field-error" role="alert" hidden></p>
         <p id="base-status" class="sr-only" role="status" aria-live="polite"></p>
         <p id="base-error" class="field-error" role="alert" hidden></p>
       </section>
@@ -70,13 +80,13 @@
         <section class="panel" aria-labelledby="upload-title">
           <h2 id="upload-title">选择文档</h2>
           <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-describedby="drop-hint">
-            <input id="file-input" type="file" accept=".pdf,.docx,.txt,.md,.markdown" multiple hidden>
+            <input id="file-input" type="file" accept=".pdf,.docx,.epub,.txt,.md,.markdown" multiple hidden>
             <svg width="28" height="28" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"
                     stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
             <p class="drop-title">拖拽文件到这里，或点击选择</p>
-            <p id="drop-hint" class="drop-hint">支持 PDF、Word、TXT、Markdown，可多选</p>
+            <p id="drop-hint" class="drop-hint">支持 PDF、Word、EPUB、TXT、Markdown，可多选</p>
           </div>
           <p id="file-error" class="field-error" role="alert" hidden></p>
         </section>
@@ -106,12 +116,12 @@
             <label for="chunk-size">Chunk Size
               <input id="chunk-size" type="number" min="1" max="8000" step="1" value="800" inputmode="numeric">
             </label>
-            <label for="chunk-overlap">Chunk Overlap
-              <input id="chunk-overlap" type="number" min="0" step="1" value="100" inputmode="numeric">
+            <label for="chunk-overlap">Chunk Overlap (%)
+              <input id="chunk-overlap" type="number" min="0" max="99" step="1" value="50" inputmode="numeric">
             </label>
           </div>
           <p id="param-error" class="field-error" role="alert" hidden></p>
-          <p class="param-hint">分隔符模式先按行/段切开，再合并到 Chunk Size 以内；Overlap 按完整行/段回带。</p>
+          <p class="param-hint">Chunk Overlap 填写 Chunk Size 的百分比（默认 50%），实际重叠字符数按 Size × 百分比 / 100 向下取整；分隔符模式按完整行/段回带。</p>
         </section>
       </div>
 
@@ -180,6 +190,7 @@
           <div class="queue-head">
             <h2 id="items-title">知识条目</h2>
             <div class="panel-actions">
+              <button id="items-all" class="ghost" type="button">查看全部</button>
               <button id="items-refresh" class="ghost" type="button">刷新</button>
               <button id="items-clear" class="ghost danger" type="button">清空全部</button>
             </div>

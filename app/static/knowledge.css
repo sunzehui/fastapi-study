@@ -424,6 +424,11 @@ body {
 .panel-actions {
   display: flex;
   gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rename-form {
+  margin-top: 10px;
 }
 
 .summary {

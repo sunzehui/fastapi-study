@@ -5,16 +5,21 @@
     root.KnowledgeDemo = factory(root);
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function (root) {
-  const SUPPORTED_SUFFIXES = [".pdf", ".docx", ".txt", ".md", ".markdown"];
+  const SUPPORTED_SUFFIXES = [".pdf", ".docx", ".epub", ".txt", ".md", ".markdown"];
   const EMBED_DIM = 512;
   const STEP_MS = 450;
   const DEBOUNCE_MS = 400;
   const TEXT_DISPLAY_LIMIT = 100000;
   const CHUNK_DISPLAY_LIMIT = 200;
   const MAX_CHUNK_SIZE = 8000;
-  const MAX_EMBED_CHUNKS = 500;
+  const MAX_CHUNK_OVERLAP_PERCENT = 99;
+  const DEFAULT_CHUNK_OVERLAP_PERCENT = 50;
+  const MAX_EMBED_CHUNKS = 2500;
+  const EMBED_PROGRESS_START = 75;
+  const EMBED_PROGRESS_END = 90;
   const MAX_SEARCH_TOP_K = 20;
   const ITEM_PAGE_SIZE = 20;
+  const MAX_ITEMS_LIMIT = 100;
   const MAX_BASE_NAME_LEN = 32;
   const MODE_LABELS = {
     fixed: "固定长度",
@@ -22,31 +27,42 @@
     paragraph: "按段落",
   };
 
+  function normalizeFileName(name) {
+    const value = String(name);
+    return value.toLowerCase().endsWith(".epub.zip")
+      ? value.slice(0, -".zip".length)
+      : value;
+  }
+
   function suffixOf(name) {
     const index = String(name).lastIndexOf(".");
     return index === -1 ? "" : String(name).slice(index).toLowerCase();
   }
 
   function isSupportedFile(name) {
-    return SUPPORTED_SUFFIXES.includes(suffixOf(name));
+    return SUPPORTED_SUFFIXES.includes(suffixOf(normalizeFileName(name)));
   }
 
   function isChunkMode(mode) {
     return Object.hasOwn(MODE_LABELS, mode);
   }
 
-  function validateChunkParams(size, overlap) {
+  function overlapFromPercent(size, percent) {
+    return Math.floor((size * percent) / 100);
+  }
+
+  function validateChunkParams(size, overlapPercent) {
     if (!Number.isInteger(size) || size <= 0) {
       return "Chunk Size 必须是大于 0 的整数";
     }
     if (size > MAX_CHUNK_SIZE) {
       return `Chunk Size 不能超过 ${MAX_CHUNK_SIZE}`;
     }
-    if (!Number.isInteger(overlap) || overlap < 0) {
-      return "Chunk Overlap 必须是不小于 0 的整数";
+    if (!Number.isInteger(overlapPercent) || overlapPercent < 0) {
+      return "Chunk Overlap 百分比必须是 0–99 的整数";
     }
-    if (overlap >= size) {
-      return "Chunk Overlap 必须小于 Chunk Size";
+    if (overlapPercent > MAX_CHUNK_OVERLAP_PERCENT) {
+      return "Chunk Overlap 百分比必须小于 100";
     }
     return null;
   }
@@ -62,6 +78,52 @@
 
   function buildEmbedBody(source, chunks) {
     return { source, chunks };
+  }
+
+  function embedProgressPercent(done, total) {
+    const count = Number(total);
+    if (!Number.isFinite(count) || count <= 0) return EMBED_PROGRESS_START;
+    const ratio = Math.min(Math.max(Number(done) / count, 0), 1);
+    return (
+      EMBED_PROGRESS_START +
+      Math.round(ratio * (EMBED_PROGRESS_END - EMBED_PROGRESS_START))
+    );
+  }
+
+  async function readEmbedEvents(body, onProgress) {
+    const reader = body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let result = null;
+
+    function handleLine(line) {
+      const text = line.trim();
+      if (!text) return;
+      const event = JSON.parse(text);
+      if (event.type === "progress") {
+        if (onProgress) onProgress(event.done, event.total);
+      } else if (event.type === "error") {
+        throw new Error(event.detail || "向量化失败");
+      } else if (event.type === "done") {
+        result = event;
+      }
+    }
+
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let index;
+      while ((index = buffer.indexOf("\n")) !== -1) {
+        const line = buffer.slice(0, index);
+        buffer = buffer.slice(index + 1);
+        handleLine(line);
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) handleLine(buffer);
+    if (!result) throw new Error("向量化连接中断");
+    return { dim: result.dim, count: result.count, chunks: result.chunks };
   }
 
   function buildIngestBody(source, points) {
@@ -96,6 +158,10 @@
 
   function buildBasePath(name) {
     return `/api/knowledge/bases/${encodeURIComponent(String(name))}`;
+  }
+
+  function buildRenamePath(name) {
+    return `${buildBasePath(name)}/rename`;
   }
 
   function buildItemPath(name, id) {
@@ -191,6 +257,16 @@
     return response.json();
   }
 
+  async function requestRenameBase(oldName, newName) {
+    const response = await fetch(buildRenamePath(oldName), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: newName }),
+    });
+    if (!response.ok) throw new Error(await readError(response));
+    return response.json();
+  }
+
   function initDetailPage(doc = root.document, pageBase = "") {
     if (!doc) return;
 
@@ -231,6 +307,7 @@
     const searchStatus = doc.getElementById("search-status");
     const searchEmpty = doc.getElementById("search-empty");
     const searchResults = doc.getElementById("search-results");
+    const itemsAll = doc.getElementById("items-all");
     const itemsRefresh = doc.getElementById("items-refresh");
     const itemsClear = doc.getElementById("items-clear");
     const itemsMeta = doc.getElementById("items-meta");
@@ -241,6 +318,16 @@
     const itemsMore = doc.getElementById("items-more");
 
     const baseDelete = doc.getElementById("base-delete");
+    const baseRename = doc.getElementById("base-rename");
+    const baseRecall = doc.getElementById("base-recall");
+    const baseItemsAll = doc.getElementById("base-items-all");
+    const baseTitle = doc.getElementById("base-title");
+    const summaryCollection = doc.getElementById("summary-collection");
+    const renameForm = doc.getElementById("rename-form");
+    const renameInput = doc.getElementById("rename-input");
+    const renameSave = doc.getElementById("rename-save");
+    const renameCancel = doc.getElementById("rename-cancel");
+    const renameError = doc.getElementById("rename-error");
     const baseMeta = doc.getElementById("base-meta");
     const baseStatus = doc.getElementById("base-status");
     const baseError = doc.getElementById("base-error");
@@ -260,7 +347,11 @@
       !runButton ||
       !modeInput ||
       !baseDelete ||
+      !baseRename ||
       !baseError ||
+      !renameForm ||
+      !renameInput ||
+      !renameError ||
       !editSteps ||
       stepPanels.length === 0 ||
       !stepPrev ||
@@ -269,12 +360,15 @@
       return;
     }
 
+    let currentBase = pageBase;
+
     const state = {
       items: [],
       selectedId: null,
       running: false,
       uploading: 0,
       searching: false,
+      renaming: false,
       itemsLoading: false,
       itemsDeleting: false,
       itemsNextOffset: null,
@@ -354,18 +448,29 @@
       return state.items.find((item) => item.id === state.selectedId) || null;
     }
 
+    function readNumber(input) {
+      const raw = input.value.trim();
+      return raw === "" ? Number.NaN : Number(raw);
+    }
+
     function readParams() {
+      const size = readNumber(sizeInput);
+      const overlapPercent = readNumber(overlapInput);
       return {
         mode: modeInput.value,
-        size: Number.parseInt(sizeInput.value, 10),
-        overlap: Number.parseInt(overlapInput.value, 10),
+        size,
+        overlapPercent,
+        overlap:
+          Number.isInteger(size) && Number.isInteger(overlapPercent)
+            ? overlapFromPercent(size, overlapPercent)
+            : Number.NaN,
       };
     }
 
     function currentParamError() {
-      const { mode, size, overlap } = readParams();
+      const { mode, size, overlapPercent } = readParams();
       if (!isChunkMode(mode)) return "请选择切分方式";
-      return validateChunkParams(size, overlap);
+      return validateChunkParams(size, overlapPercent);
     }
 
     function refreshControls() {
@@ -374,33 +479,43 @@
       const hasReady = state.items.some(isReady);
       const item = selectedItem();
       const hasBase = Boolean(state.baseName);
-      runButton.disabled =
+      const busy =
         state.running ||
         state.uploading > 0 ||
-        !hasBase ||
-        !hasReady ||
-        Boolean(error);
-      baseDelete.disabled = state.running || state.uploading > 0 || !hasBase;
+        state.renaming ||
+        state.searching ||
+        state.itemsDeleting;
+      runButton.disabled = busy || !hasBase || !hasReady || Boolean(error);
+      baseDelete.disabled = busy || !hasBase;
+      baseRename.disabled = busy || !hasBase;
+      if (baseRecall) baseRecall.disabled = !hasBase;
+      if (baseItemsAll) baseItemsAll.disabled = !hasBase;
+      if (!renameForm.hidden) {
+        renameInput.disabled = state.renaming;
+        renameSave.disabled = state.renaming;
+        renameCancel.disabled = state.renaming;
+        renameSave.textContent = state.renaming ? "保存中…" : "保存";
+      }
       // 空态下检索表单整体禁用（spec「检索表单禁用」）
-      searchQuestion.disabled = state.searching || !hasBase;
-      searchTopK.disabled = state.searching || !hasBase;
-      searchSubmit.disabled = state.searching || !hasBase;
+      searchQuestion.disabled = busy || !hasBase;
+      searchTopK.disabled = busy || !hasBase;
+      searchSubmit.disabled = busy || !hasBase;
       clearButton.hidden =
-        state.items.length === 0 || state.running || state.uploading > 0;
+        state.items.length === 0 || busy;
       dropzone.classList.toggle(
         "is-disabled",
-        state.running || state.uploading > 0 || !hasBase
+        busy || !hasBase
       );
       dropzone.setAttribute(
         "aria-disabled",
-        state.running || state.uploading > 0 || !hasBase ? "true" : "false"
+        busy || !hasBase ? "true" : "false"
       );
-      input.disabled = state.running || state.uploading > 0 || !hasBase;
-      sizeInput.disabled = state.running;
-      overlapInput.disabled = state.running;
-      modeInput.disabled = state.running;
+      input.disabled = busy || !hasBase;
+      sizeInput.disabled = state.running || state.renaming;
+      overlapInput.disabled = state.running || state.renaming;
+      modeInput.disabled = state.running || state.renaming;
       resplitButton.hidden = !item || !isReady(item);
-      resplitButton.disabled = state.running || Boolean(error);
+      resplitButton.disabled = state.running || state.renaming || Boolean(error);
     }
 
     function showPreviewEmpty(message) {
@@ -609,17 +724,18 @@
       return response.json();
     }
 
-    async function requestEmbed(source, chunks) {
+    async function requestEmbed(source, chunks, onProgress) {
       if (chunks.length > MAX_EMBED_CHUNKS) {
         throw new Error(`块数超过 ${MAX_EMBED_CHUNKS}，无法向量化`);
       }
-      const response = await fetch("/api/knowledge/embed", {
+      const response = await fetch("/api/knowledge/embed/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(buildEmbedBody(source, chunks)),
       });
       if (!response.ok) throw new Error(await readError(response));
-      return response.json();
+      if (!response.body) throw new Error("当前浏览器不支持流式进度");
+      return readEmbedEvents(response.body, onProgress);
     }
 
     async function requestIngest(base, source, points) {
@@ -653,11 +769,13 @@
 
     function setSearching(flag) {
       state.searching = flag;
-      const disabled = flag || !state.baseName;
+      const disabled = flag || state.renaming || !state.baseName;
       searchQuestion.disabled = disabled;
       searchTopK.disabled = disabled;
       searchSubmit.disabled = disabled;
       searchSubmit.textContent = flag ? "检索中…" : "检索";
+      if (baseRename) baseRename.disabled = disabled;
+      if (baseDelete) baseDelete.disabled = disabled;
     }
 
     function renderSearchResults(data) {
@@ -730,6 +848,7 @@
         showError(searchError, err.message);
       } finally {
         setSearching(false);
+        refreshControls();
       }
     }
 
@@ -777,7 +896,7 @@
       try {
         const data = await requestBases();
         state.bases = data.bases;
-        const info = data.bases.find((base) => base.name === pageBase);
+        const info = data.bases.find((base) => base.name === currentBase);
         if (!info) throw new Error("知识库不存在");
         showError(baseError, "");
         baseMeta.hidden = false;
@@ -789,9 +908,110 @@
       }
     }
 
+    function openRename() {
+      const base = state.baseName;
+      if (
+        !base ||
+        state.renaming ||
+        state.running ||
+        state.uploading > 0 ||
+        state.searching ||
+        state.itemsDeleting
+      ) {
+        return;
+      }
+      showError(renameError, "");
+      renameInput.value = base;
+      renameForm.hidden = false;
+      baseRename.hidden = true;
+      refreshControls();
+      renameInput.focus();
+      renameInput.select();
+    }
+
+    function closeRename() {
+      renameForm.hidden = true;
+      baseRename.hidden = false;
+      showError(renameError, "");
+      refreshControls();
+    }
+
+    async function submitRename(event) {
+      if (event) event.preventDefault();
+      const oldName = state.baseName;
+      if (!oldName || state.renaming) return;
+      const error = validateBaseName(renameInput.value);
+      if (error) {
+        showError(renameError, error);
+        renameInput.focus();
+        return;
+      }
+      const newName = renameInput.value.trim();
+      if (newName === oldName) {
+        closeRename();
+        return;
+      }
+
+      state.renaming = true;
+      showError(renameError, "");
+      refreshControls();
+      try {
+        const data = await requestRenameBase(oldName, newName);
+        const info = state.bases.find((item) => item.name === oldName);
+        if (info) {
+          info.name = data.name;
+          info.count = data.count;
+        }
+        state.baseName = data.name;
+        currentBase = data.name;
+        if (baseTitle) baseTitle.textContent = data.name;
+        if (summaryCollection) summaryCollection.textContent = data.name;
+        doc.title = `${data.name} · 知识库 · FastAPI Study`;
+        if (root.history && root.history.replaceState) {
+          root.history.replaceState(null, "", buildBasePagePath(data.name));
+        }
+        if (baseStatus) baseStatus.textContent = `已改名为「${data.name}」`;
+        closeRename();
+        state.baseToken += 1;
+        await loadItems({ reset: true });
+      } catch (err) {
+        state.renaming = false;
+        refreshControls();
+        showError(renameError, err.message);
+        renameInput.focus();
+      } finally {
+        state.renaming = false;
+        refreshControls();
+      }
+    }
+
+    function goToRecall() {
+      if (!state.baseName) return;
+      showStep(4);
+      searchQuestion.focus();
+      if (typeof searchQuestion.scrollIntoView === "function") {
+        searchQuestion.scrollIntoView({ block: "center" });
+      }
+    }
+
+    function goToAllItems() {
+      if (!state.baseName) return;
+      showStep(4);
+      if (itemsList && typeof itemsList.scrollIntoView === "function") {
+        itemsList.scrollIntoView({ block: "start" });
+      }
+      if (state.itemsNextOffset) loadAllItems();
+    }
+
     async function deleteBase() {
       const base = state.baseName;
-      if (!base || state.itemsDeleting || state.running || state.uploading > 0) {
+      if (
+        !base ||
+        state.itemsDeleting ||
+        state.renaming ||
+        state.running ||
+        state.uploading > 0
+      ) {
         return;
       }
       const info = state.bases.find((item) => item.name === base);
@@ -813,6 +1033,10 @@
       itemsRefresh.disabled = busy;
       itemsMore.disabled = busy;
       itemsMore.hidden = busy || !state.itemsNextOffset;
+      if (itemsAll) {
+        itemsAll.disabled = busy;
+        itemsAll.hidden = busy || !state.itemsNextOffset;
+      }
       if (itemsClear) itemsClear.disabled = busy || state.itemsTotal === 0;
       itemsList.querySelectorAll(".item-delete").forEach((button) => {
         button.disabled = busy;
@@ -933,6 +1157,58 @@
       }
     }
 
+    async function loadAllItems() {
+      if (state.itemsLoading || state.itemsDeleting) return;
+      const base = state.baseName;
+      if (!base) {
+        resetItemsView("还没有知识库");
+        return;
+      }
+      const baseToken = state.baseToken;
+      const token = ++state.itemsToken;
+      showError(itemsError, "");
+      state.itemsLoading = true;
+      updateItemsControls();
+      itemsStatus.textContent = "正在加载全部条目…";
+
+      try {
+        let nextOffset = state.itemsNextOffset;
+        for (;;) {
+          const data = await requestItems(base, MAX_ITEMS_LIMIT, nextOffset);
+          if (token !== state.itemsToken || baseToken !== state.baseToken) return;
+          state.itemsTotal = data.total;
+          state.itemsNextOffset = data.next_offset;
+          const baseInfo = state.bases.find((item) => item.name === base);
+          if (baseInfo) baseInfo.count = state.itemsTotal;
+          if (baseMeta) {
+            baseMeta.hidden = false;
+            baseMeta.textContent = `共 ${state.itemsTotal} 块`;
+          }
+          const start = itemsList.children.length;
+          renderItemEntries(data.items, start);
+          if (data.items.length) itemsList.hidden = false;
+          const shown = itemsList.children.length;
+          itemsMeta.hidden = false;
+          itemsMeta.textContent = `共 ${state.itemsTotal} 块 · 已显示 ${shown} 块`;
+          itemsEmpty.hidden = state.itemsTotal !== 0;
+          itemsEmpty.textContent = "知识库还是空的";
+          itemsStatus.textContent =
+            shown === 0 ? "知识库为空" : `已显示 ${shown} 块`;
+          nextOffset = data.next_offset;
+          if (!nextOffset || data.items.length === 0) break;
+        }
+      } catch (err) {
+        if (token !== state.itemsToken) return;
+        itemsStatus.textContent = "";
+        showError(itemsError, err.message);
+      } finally {
+        if (token === state.itemsToken) {
+          state.itemsLoading = false;
+          updateItemsControls();
+        }
+      }
+    }
+
     async function deleteItem(id) {
       const base = state.baseName;
       if (!base) return;
@@ -1031,7 +1307,7 @@
       refreshControls();
       try {
         const form = new FormData();
-        form.append("file", file, file.name);
+        form.append("file", file, normalizeFileName(file.name));
         const response = await fetch("/api/knowledge/upload", {
           method: "POST",
           body: form,
@@ -1068,7 +1344,8 @@
       const rejected = [];
       const accepted = [];
       for (const file of fileList) {
-        if (isSupportedFile(file.name)) accepted.push(file);
+        const name = normalizeFileName(file.name);
+        if (isSupportedFile(name)) accepted.push({ file, name });
         else rejected.push(file.name);
       }
       showError(
@@ -1076,10 +1353,10 @@
         rejected.length ? `已忽略不支持的文件：${rejected.join("、")}` : ""
       );
 
-      for (const file of accepted) {
+      for (const { file, name } of accepted) {
         const item = {
           id: String(nextId++),
-          name: file.name,
+          name,
           size: file.size,
           text: "",
           chars: null,
@@ -1200,15 +1477,17 @@
           }
 
           item.status = "向量化中";
-          item.progress = 75;
+          item.progress = EMBED_PROGRESS_START;
           renderQueue();
           let points;
           try {
-            const data = await requestEmbed(item.name, chunks);
+            const data = await requestEmbed(item.name, chunks, (done, total) => {
+              item.progress = embedProgressPercent(done, total);
+              renderQueue();
+            });
             points = data.chunks;
           } catch (err) {
             item.status = "向量化失败";
-            item.progress = 75;
             item.error = err.message;
             embedFailed.push(`${item.name}（${err.message}）`);
             renderQueue();
@@ -1355,15 +1634,22 @@
       itemsError &&
       itemsEmpty &&
       itemsList &&
-      itemsMore
+      itemsMore &&
+      itemsAll
     ) {
       itemsRefresh.addEventListener("click", () => loadItems({ reset: true }));
       itemsClear.addEventListener("click", clearAllItems);
       itemsMore.addEventListener("click", () => loadItems());
+      itemsAll.addEventListener("click", loadAllItems);
       loadItems({ reset: true });
     }
 
     baseDelete.addEventListener("click", deleteBase);
+    baseRename.addEventListener("click", openRename);
+    renameForm.addEventListener("submit", submitRename);
+    renameCancel.addEventListener("click", closeRename);
+    if (baseRecall) baseRecall.addEventListener("click", goToRecall);
+    if (baseItemsAll) baseItemsAll.addEventListener("click", goToAllItems);
     stepButtons.forEach((button) => {
       button.addEventListener("click", () => {
         showStep(Number(button.dataset.stepButton));
@@ -1388,6 +1674,7 @@
         return;
       }
       state.baseName = pageBase;
+      currentBase = pageBase;
       refreshControls();
       loadItems({ reset: true });
     });
@@ -1521,14 +1808,20 @@
 
   const api = {
     SUPPORTED_SUFFIXES,
+    normalizeFileName,
     EMBED_DIM,
     MODE_LABELS,
     MAX_CHUNK_SIZE,
+    MAX_CHUNK_OVERLAP_PERCENT,
+    DEFAULT_CHUNK_OVERLAP_PERCENT,
     isSupportedFile,
     isChunkMode,
+    overlapFromPercent,
     validateChunkParams,
     buildSplitBody,
     buildEmbedBody,
+    embedProgressPercent,
+    readEmbedEvents,
     buildIngestBody,
     MAX_EMBED_CHUNKS,
     MAX_SEARCH_TOP_K,
@@ -1538,9 +1831,11 @@
     buildItemsQuery,
     MAX_BASE_NAME_LEN,
     buildBasePath,
+    buildRenamePath,
     buildItemPath,
     buildBasePagePath,
     clampStep,
+    MAX_ITEMS_LIMIT,
     validateBaseName,
     baseLabel,
     baseDeleteConfirmText,

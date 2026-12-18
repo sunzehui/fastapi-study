@@ -12,7 +12,7 @@ class Config(BaseSettings):
     rag_collection: str = "knowledge"
     rag_embed_model: str = "BAAI/bge-small-zh-v1.5"
     rag_chunk_size: int = 800
-    rag_chunk_overlap: int = 100
+    rag_chunk_overlap: int = 400
     rag_top_k: int = 5
 
     # 指定读取 .env 文件
