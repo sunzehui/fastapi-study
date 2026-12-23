@@ -262,11 +262,12 @@ def delete_base(name: str):
     return {"deleted": deleted}
 
 
-@router.post("/bases/{name}/search", response_model=SearchResult)
+@router.post("/bases/{name}/search", response_model=SearchResult, response_model_exclude_none=True)
 def search(name: str, body: SearchRequest):
     _require_collection(name)
     try:
-        hits = retrieve(body.question, top_k=body.top_k, collection=name)
+        options = body.model_dump(exclude={"question", "top_k"}, exclude_unset=True, exclude_none=True)
+        hits = retrieve(body.question, top_k=body.top_k, collection=name, **options)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     return {"count": len(hits), "hits": hits}

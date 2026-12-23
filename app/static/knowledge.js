@@ -130,8 +130,15 @@
     return { source, points };
   }
 
-  function buildSearchBody(question, topK) {
-    return { question, top_k: topK };
+  function buildSearchBody(question, topK, mode) {
+    return { question, top_k: topK, ...(mode ? { mode } : {}) };
+  }
+
+  function routeScore(hit, route) {
+    const label = route === "dense" ? "向量相似度" : "BM25 得分";
+    const rank = hit[`${route}_rank`];
+    return rank == null ? `${label}：未进入候选` :
+      `${label} ${hit[`${route}_score`].toFixed(4)} · 第 ${rank} 名`;
   }
 
   function validateSearchInput(question, topK) {
@@ -301,6 +308,7 @@
     const statChunks = doc.getElementById("stat-chunks");
     const searchForm = doc.getElementById("search-form");
     const searchQuestion = doc.getElementById("search-question");
+    const searchMode = doc.getElementById("search-mode");
     const searchTopK = doc.getElementById("search-top-k");
     const searchSubmit = doc.getElementById("search-submit");
     const searchError = doc.getElementById("search-error");
@@ -498,7 +506,7 @@
       }
       // 空态下检索表单整体禁用（spec「检索表单禁用」）
       searchQuestion.disabled = busy || !hasBase;
-      searchTopK.disabled = busy || !hasBase;
+      searchMode.disabled = searchTopK.disabled = busy || !hasBase;
       searchSubmit.disabled = busy || !hasBase;
       clearButton.hidden =
         state.items.length === 0 || busy;
@@ -752,7 +760,7 @@
       const response = await fetch(`${buildBasePath(base)}/search`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(buildSearchBody(question, topK)),
+        body: JSON.stringify(buildSearchBody(question, topK, searchMode.value)),
       });
       if (!response.ok) throw new Error(await readError(response));
       return response.json();
@@ -771,7 +779,7 @@
       state.searching = flag;
       const disabled = flag || state.renaming || !state.baseName;
       searchQuestion.disabled = disabled;
-      searchTopK.disabled = disabled;
+      searchMode.disabled = searchTopK.disabled = disabled;
       searchSubmit.disabled = disabled;
       searchSubmit.textContent = flag ? "检索中…" : "检索";
       if (baseRename) baseRename.disabled = disabled;
@@ -798,7 +806,9 @@
         rank.textContent = `#${index + 1}`;
         const score = doc.createElement("span");
         score.className = "hit-score";
-        score.textContent = Number(hit.score).toFixed(4);
+        const label = hit.rrf_score != null ? "RRF 融合分" :
+          hit.bm25_rank != null ? "BM25 得分" : "向量相似度";
+        score.textContent = `${label} ${Number(hit.score).toFixed(4)}`;
         const source = doc.createElement("span");
         source.className = "hit-source";
         source.textContent = hit.source || "未知来源";
@@ -810,6 +820,21 @@
         text.textContent = hit.text;
 
         entry.append(head, text);
+        const details = doc.createElement("details");
+        details.className = "hit-debug";
+        const summary = doc.createElement("summary");
+        summary.textContent = `评分详情 · 最终排名 ${hit.rank ?? index + 1}`;
+        details.append(summary);
+        const lines = [`知识块 ID：${hit.id}`];
+        if (hit.dense_rank != null || hit.rrf_score != null) lines.push(routeScore(hit, "dense"));
+        if (hit.bm25_rank != null || hit.rrf_score != null) lines.push(routeScore(hit, "bm25"));
+        if (hit.rrf_score != null) lines.push(`RRF 融合分 ${hit.rrf_score.toFixed(4)}`);
+        for (const line of lines) {
+          const row = doc.createElement("div");
+          row.textContent = line;
+          details.append(row);
+        }
+        entry.append(details);
         searchResults.append(entry);
       });
     }
@@ -962,6 +987,7 @@
           info.name = data.name;
           info.count = data.count;
         }
+        root.RecallLab?.changeBase(data.name);
         state.baseName = data.name;
         currentBase = data.name;
         if (baseTitle) baseTitle.textContent = data.name;
@@ -1021,6 +1047,7 @@
       state.baseToken += 1;
       try {
         await requestDeleteBase(base);
+        root.RecallLab?.changeBase(null);
         state.baseName = null;
         root.location.href = "/knowledge";
       } catch (err) {
@@ -1620,6 +1647,7 @@
       searchEmpty &&
       searchResults
     ) {
+      searchMode.addEventListener("change", clearSearchOutput);
       searchForm.addEventListener("submit", (event) => {
         event.preventDefault();
         runSearch();

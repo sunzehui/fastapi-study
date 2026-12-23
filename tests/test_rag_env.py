@@ -644,8 +644,10 @@ def test_rename_collection_moves_points_and_preserves_data(tmp_path):
             with_vectors=True,
         )
         vectors = {record.id: record.vector for record in data}
-        assert vectors[first_id] == pytest.approx(_unit(0))
-        assert vectors[second_id] == pytest.approx(_unit(1))
+        assert vectors[first_id][""] == pytest.approx(_unit(0))
+        assert vectors[second_id][""] == pytest.approx(_unit(1))
+        assert vectors[first_id]["bm25"].indices
+        assert vectors[second_id]["bm25"].indices
     finally:
         client.close()
 

@@ -1,4 +1,24 @@
 const test = require("node:test");
+const { parseCases, firstRank, metrics } = require('../app/static/recall-lab.js');
+
+test('批量用例支持预期原文、空行和上限', () => {
+  assert.deepStrictEqual(parseCases(' a | b|c\n\n问'), [{question:'a',expected:'b|c'}, {question:'问',expected:''}]);
+  assert.throws(() => parseCases(' | text'));
+  assert.throws(() => parseCases('x\n'.repeat(31)));
+});
+test('命中取首次排名，MRR 排除失败与无预期项', () => {
+  assert.equal(firstRank([{text:'a'}, {text:'HTTP 422'}], 'http422'), 2);
+  assert.equal(firstRank([], 'xyz'), 0);
+  assert.equal(firstRank([], ''), null);
+  assert.deepStrictEqual(metrics([{rank:2,ms:10},{rank:0,ms:10},{rank:null,ms:10},{error:'failed'}]),
+    {count:2,matches:1,mrr:0.25,ms:10,errors:1});
+});
+
+test("召回测试传递选定的检索方式", () => {
+  for (const mode of ["dense", "bm25", "hybrid"]) {
+    assert.deepStrictEqual(buildSearchBody("认证", 3, mode), { question: "认证", top_k: 3, mode });
+  }
+});
 const assert = require("node:assert");
 const {
   SUPPORTED_SUFFIXES,

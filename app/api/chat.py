@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from sqlmodel import Session
 from starlette.concurrency import run_in_threadpool
 
-from ..agents.registry import get_agent
+from ..agents.registry import KnowledgeAgent, get_agent
 from ..core.database import get_session, session_scope
 from ..model.chat import ChatSession
 from ..service.knowledge import (
@@ -57,7 +57,7 @@ def build_messages(
 
 
 def _prepare_knowledge(
-    question: str, names: list[str]
+    question: str, names: list[str], *, strict: bool = False
 ) -> tuple[dict | None, str | None]:
     """校验所选知识库并检索，返回 (给前端的知识库结果, 注入系统提示的上下文)。"""
     try:
@@ -82,12 +82,26 @@ def _prepare_knowledge(
         raise HTTPException(
             status_code=502, detail="知识库检索失败，请稍后重试"
         ) from None
-    return knowledge, build_knowledge_prompt(knowledge)
+    return knowledge, build_knowledge_prompt(knowledge, strict=strict)
 
 
-def _agent_for(chat_session: ChatSession):
+def _scope(agent, body: ChatRequest) -> list[str]:
+    if not isinstance(agent, KnowledgeAgent):
+        return body.knowledge_bases
     try:
-        return get_agent(chat_session.agent)
+        bases = normalize_bases(agent.bases)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+    if not bases:
+        raise HTTPException(409, "请先为该助手配置有效知识库")
+    if any(m.get("role") not in ("user", "assistant") for m in body.messages):
+        raise HTTPException(400, "知识助手仅接受用户和助手的对话历史")
+    return bases
+
+
+def _agent_for(chat_session: ChatSession, db: Session):
+    try:
+        return get_agent(chat_session.agent, db)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
 
@@ -149,9 +163,11 @@ def chat(body: ChatRequest, db: Session = Depends(get_session)):
     chat_session = db.get(ChatSession, body.session_id)
     if chat_session is None:
         raise HTTPException(status_code=404, detail="会话不存在")
-    agent = _agent_for(chat_session)
+    agent = _agent_for(chat_session, db)
 
-    knowledge, knowledge_context = _prepare_knowledge(body.q, body.knowledge_bases)
+    knowledge, knowledge_context = _prepare_knowledge(
+        body.q, _scope(agent, body), strict=isinstance(agent, KnowledgeAgent)
+    )
     messages = build_messages(body, agent, knowledge_context)
     append_message(db, chat_session, "user", body.q)
 
@@ -196,10 +212,14 @@ async def stream(body: ChatRequest):
         chat_session = db.get(ChatSession, body.session_id)
         if chat_session is None:
             raise HTTPException(status_code=404, detail="会话不存在")
-        agent = _agent_for(chat_session)
+        agent = _agent_for(chat_session, db)
 
+    bases = _scope(agent, body)
     knowledge, knowledge_context = await run_in_threadpool(
-        _prepare_knowledge, body.q, body.knowledge_bases
+        _prepare_knowledge,
+        body.q,
+        bases,
+        strict=isinstance(agent, KnowledgeAgent),
     )
 
     with session_scope() as db:

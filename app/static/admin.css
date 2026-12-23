@@ -60,6 +60,29 @@ body {
   padding: 20px 20px 48px;
 }
 
+.assistants { max-width: 900px; }
+.assistants .admin-header, .assistants article { flex-wrap: wrap; }
+.assistants article, .assistants .actions { display:flex; align-items:center; gap:10px; }
+.assistants article { padding:18px 0; border-top:1px solid var(--border); }
+.assistants article div { flex:1 1 260px; min-width:0; overflow-wrap:anywhere; }
+.assistants article p { margin:4px 0; }
+.assistants small { font-size:13px; color:var(--muted); }
+.assistants article small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.assistants dialog { width:min(540px,94vw); background:var(--bg); color:var(--text); border:1px solid var(--border); border-radius:14px; padding:24px; }
+.assistants dialog::backdrop { background:rgb(15 20 30 / 45%); }
+.assistants form { display:grid; gap:14px; grid-template-columns:minmax(0,1fr); }
+.assistants h2 { margin:0; font-size:20px; }
+.assistants fieldset { min-width:0; border:1px solid var(--border); border-radius:8px; }
+.assistants input:not([type=checkbox]), .assistants textarea { display:block; width:100%; background:var(--surface); color:inherit; font:inherit; border:1px solid var(--border); padding:10px; margin-top:6px; border-radius:6px; resize:vertical; }
+.assistants #bases { max-height:24vh; overflow:auto; margin-bottom:8px; }
+.assistants #bases label { display:flex; align-items:center; gap:8px; padding:5px; overflow-wrap:anywhere; }
+.assistants .actions { justify-content:flex-end; }
+.assistants article h3 { margin:0; font-size:16px; }
+.assistants article small { max-width:560px; }
+.assistants #list { min-height:120px; }
+.assistants #error, .assistants .danger { color:var(--error); }
+.assistants #error:empty { display:none; }
+
 .admin-header {
   display: flex;
   align-items: center;

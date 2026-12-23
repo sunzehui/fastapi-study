@@ -2,6 +2,7 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, create_engine, select
 
 import app.core.database as database
+from app.model.assistant import KnowledgeAssistant
 from app.model.chat import ChatMessage, ChatSession
 from app.agents.ledger.model import LedgerEntry, LedgerPending
 from app.model.llm_log import LlmCallLog, LlmToolCall
@@ -17,6 +18,8 @@ database.init_db()
 
 def reset_db() -> None:
     with Session(test_engine) as session:
+        for row in session.exec(select(KnowledgeAssistant)).all():
+            session.delete(row)
         for row in session.exec(select(LlmToolCall)).all():
             session.delete(row)
         for row in session.exec(select(LlmCallLog)).all():

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>知识助手 · 后台</title>
+  <link rel="stylesheet" href="/static/admin.css">
+  <script defer src="/static/vendor/axios.min.js"></script>
+  <script defer src="/static/assistants.js"></script>
+</head>
+<body>
+  <main class="admin assistants">
+    <header class="admin-header">
+      <div class="brand"><span class="brand-dot"></span><h1>知识助手</h1></div>
+      <nav><a class="back-link" href="/knowledge">知识库</a> · <a class="back-link" href="/admin">调用日志</a> · <a class="back-link" href="/">返回对话</a></nav>
+    </header>
+    <div class="summary"><span id="count">正在加载助手…</span><button id="create" class="primary">新建知识助手</button></div>
+    <p id="notice" role="status"></p>
+    <section id="list" aria-label="已配置的助手"></section>
+    <dialog aria-labelledby="editor-title">
+      <form id="editor">
+        <h2 id="editor-title">新建知识助手</h2>
+        <label>助手名称<input name="label" required maxlength="64" placeholder="例如：售后服务助手" autofocus></label>
+        <fieldset><legend>检索范围（选择 1–5 个知识库）</legend>
+          <div id="bases"></div>
+          <a class="back-link" href="/knowledge/new" target="_blank" rel="noopener">新建知识库</a>
+          <button type="button" class="secondary" id="refresh">刷新列表</button>
+        </fieldset>
+        <label>自定义提示词<textarea name="prompt" required maxlength="8000" rows="6" placeholder="例如：你是售后专员。先说明是否符合退换条件，再列出办理步骤和所需凭证。"></textarea></label>
+        <small>助手只检索勾选的知识库。修改后，已有对话从下一次提问起使用新配置。</small>
+        <div id="error" role="alert"></div>
+        <div class="actions"><button type="button" id="cancel" class="secondary">取消</button><button class="primary" id="save">保存助手</button></div>
+      </form>
+    </dialog>
+  </main>
+</body>
+</html>

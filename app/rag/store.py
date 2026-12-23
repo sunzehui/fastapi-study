@@ -14,6 +14,44 @@ from qdrant_client.models import (
 
 from ..core.config import config
 from .embedding import EMBED_DIM
+from . import bm25
+from threading import RLock
+from qdrant_client import models as m
+
+_index_lock = RLock()
+_SPARSE = {"bm25": m.SparseVectorParams(modifier=m.Modifier.IDF)}
+
+
+def _ensure_sparse(client: QdrantClient, name: str) -> None:
+    """旧库保留未命名的稠密向量，按需追加稀疏索引。"""
+    params = client.get_collection(name).config.params
+    if "bm25" not in (params.sparse_vectors or {}):
+        client.create_vector_name(name, "bm25", m.SparseVectorNameConfig(
+            sparse=m.SparseVectorConfig(modifier=m.Modifier.IDF)))
+
+
+def search_bm25(question: str, *, collection: str | None, limit: int) -> list[ScoredPoint]:
+    query = bm25.encode(question, query=True)
+    if not query.indices:
+        return []
+    client, name = get_client(), _name(collection)
+    with _index_lock:
+        _ensure_sparse(client, name)
+        # 已补齐的点不再加载；中断后下一次检索可继续。
+        missing = Filter(must_not=[m.HasVectorCondition(has_vector="bm25")])
+        offset = None
+        while True:
+            rows, offset = client.scroll(name, scroll_filter=missing, limit=256,
+                                         offset=offset, with_payload=["text"], with_vectors=False)
+            if rows:
+                client.update_vectors(name, points=[
+                    m.PointVectors(id=row.id, vector={"bm25": bm25.encode((row.payload or {}).get("text") or "")})
+                    for row in rows
+                ])
+            if offset is None:
+                break
+        return client.query_points(name, query=query, using="bm25", limit=limit,
+                                   with_payload=True, score_threshold=0.0).points
 
 
 def _name(collection: str | None) -> str:
@@ -48,6 +86,7 @@ def create_collection(name: str, *, client: QdrantClient | None = None) -> None:
     client.create_collection(
         collection_name=name,
         vectors_config=VectorParams(size=EMBED_DIM, distance=Distance.COSINE),
+        sparse_vectors_config=_SPARSE,
     )
 
 
@@ -67,6 +106,7 @@ def rename_collection(
     client.create_collection(
         collection_name=new,
         vectors_config=VectorParams(size=EMBED_DIM, distance=Distance.COSINE),
+        sparse_vectors_config=_SPARSE,
     )
     written = 0
     try:
@@ -118,10 +158,7 @@ def ensure_collection(
     client = client or get_client()
     name = _name(collection)
     if not client.collection_exists(name):
-        client.create_collection(
-            collection_name=name,
-            vectors_config=VectorParams(size=EMBED_DIM, distance=Distance.COSINE),
-        )
+        create_collection(name, client=client)
 
 
 def upsert(
@@ -132,7 +169,15 @@ def upsert(
 ) -> None:
     client = client or get_client()
     ensure_collection(client, collection=collection)
-    client.upsert(collection_name=_name(collection), points=points)
+    name = _name(collection)
+    indexed = []
+    for point in points:
+        vectors = {"": point.vector} if isinstance(point.vector, list) else dict(point.vector)
+        vectors["bm25"] = bm25.encode((point.payload or {}).get("text") or "")
+        indexed.append(point.model_copy(update={"vector": vectors}))
+    with _index_lock:
+        _ensure_sparse(client, name)
+        client.upsert(collection_name=name, points=indexed)
 
 
 def search(

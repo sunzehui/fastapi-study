@@ -4,6 +4,7 @@ from sqlmodel import Session, select
 
 from ..agents.registry import DEFAULT_AGENT, get_agent
 from ..core.database import get_session
+from ..model.assistant import KnowledgeAssistant
 from ..model.chat import ChatMessage, ChatSession
 from ..schema.session import SessionDetail, SessionPublic
 
@@ -18,19 +19,25 @@ class SessionCreate(BaseModel):
     agent: str = DEFAULT_AGENT
 
 
-def _agent_label(name: str) -> str:
+def _agent_label(name: str, labels: dict[str, str]) -> str:
+    if name.startswith("kb_"):
+        return labels.get(name, "已删除的知识助手")
     try:
         return get_agent(name).label
     except ValueError:
         return name
 
 
-def to_public(chat_session: ChatSession) -> dict:
+def _labels(db: Session) -> dict[str, str]:
+    return dict(db.exec(select(KnowledgeAssistant.id, KnowledgeAssistant.label)).all())
+
+
+def to_public(chat_session: ChatSession, labels: dict[str, str]) -> dict:
     return {
         "id": chat_session.id,
         "title": chat_session.title,
         "agent": chat_session.agent,
-        "agent_label": _agent_label(chat_session.agent),
+        "agent_label": _agent_label(chat_session.agent, labels),
         "created_at": chat_session.created_at,
         "updated_at": chat_session.updated_at,
     }
@@ -41,20 +48,21 @@ def list_sessions(db: Session = Depends(get_session)):
     sessions = db.exec(
         select(ChatSession).order_by(ChatSession.updated_at.desc())
     ).all()
-    return [to_public(item) for item in sessions]
+    labels = _labels(db)
+    return [to_public(item, labels) for item in sessions]
 
 
 @router.post("", response_model=SessionPublic, status_code=201)
 def create_session(body: SessionCreate = SessionCreate(), db: Session = Depends(get_session)):
     try:
-        get_agent(body.agent)
+        get_agent(body.agent, db)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     chat_session = ChatSession(agent=body.agent)
     db.add(chat_session)
     db.commit()
     db.refresh(chat_session)
-    return to_public(chat_session)
+    return to_public(chat_session, _labels(db))
 
 
 @router.get("/{session_id}", response_model=SessionDetail)
@@ -68,7 +76,7 @@ def get_session_detail(session_id: str, db: Session = Depends(get_session)):
         .order_by(ChatMessage.id)
     ).all()
     return {
-        **to_public(chat_session),
+        **to_public(chat_session, _labels(db)),
         "messages": [
             {"role": row.role, "content": row.content, "created_at": row.created_at}
             for row in messages

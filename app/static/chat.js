@@ -74,12 +74,19 @@ function rememberAgent(name) {
 
 function syncAgentControl(lockedAgent = null) {
   if (lockedAgent) {
+    if (lockedAgent.startsWith("kb_") && !agents.some(a => a.name === lockedAgent)) {
+      const unavailable = new Option("知识助手不可用", lockedAgent);
+      unavailable.disabled = true;
+      agentSelect.append(unavailable);
+    }
     agentSelect.value = lockedAgent;
     agentSelect.disabled = true;
+    renderKbTray();
     return;
   }
   agentSelect.disabled = false;
   if (selectedAgent) agentSelect.value = selectedAgent;
+  renderKbTray();
 }
 
 async function loadAgents() {
@@ -147,6 +154,17 @@ function setSelectedBases(next) {
 
 function renderKbTray() {
   kbTray.replaceChildren();
+  kbToggle.disabled = agentSelect.value.startsWith("kb_");
+  if (kbToggle.disabled) {
+    closeKbPanel();
+    kbToggle.classList.remove("has-selection");
+    const bases = agents.find(a => a.name === agentSelect.value)?.bases || [];
+    kbToggleCount.hidden = true;
+    kbToggle.title = "检索范围由知识助手固定";
+    kbTray.hidden = false;
+    kbTray.textContent = bases.length ? `仅检索：${bases.join("、")}` : "助手不可用，请新建对话";
+    return;
+  }
   const count = selectedKnowledgeBases.length;
   kbTray.hidden = count === 0;
   kbToggle.classList.toggle("has-selection", count > 0);
@@ -936,10 +954,8 @@ async function send() {
   if (!text || streaming) return;
   closeKbPanel();
 
-  // 以页面上实际选中的智能体为准；锁定时才用会话绑定的那个
-  const agentName = agentSelect.disabled
-    ? selectedAgent
-    : agentSelect.value || selectedAgent || "ledger";
+  // 以页面上实际显示的智能体为准；会话锁定时下拉框里就是会话绑定的那个
+  const agentName = agentSelect.value || selectedAgent || "ledger";
   if (!agentSelect.disabled) rememberAgent(agentName);
 
   const token = ++generation;
@@ -967,7 +983,9 @@ async function send() {
     }
   }
 
-  const kbNames = selectedKnowledgeBases.slice();
+  const assistant = agents.find((item) => item.name === agentName);
+  const scoped = Array.isArray(assistant?.bases);
+  const kbNames = scoped ? assistant.bases.slice() : selectedKnowledgeBases.slice();
   const requestMessages = historyMessage.slice();
   recordMessage("user", text);
   const userBubble = createMessage("user", text);
@@ -995,7 +1013,7 @@ async function send() {
         token,
         hideTyping,
         controller,
-        kbNames
+        scoped ? [] : kbNames
       );
       if (token !== generation) return;
       if (reply) recordMessage("assistant", reply);
@@ -1006,7 +1024,7 @@ async function send() {
         messages: requestMessages,
         session_id: activeSessionId,
       };
-      if (kbNames.length) payload.knowledge_bases = kbNames;
+      if (kbNames.length && !scoped) payload.knowledge_bases = kbNames;
       const { data } = await axios.post("/api/chat", payload, {
         signal: controller.signal,
       });
@@ -1083,6 +1101,7 @@ modeButtons.forEach((button) => {
 agentSelect.addEventListener("change", () => {
   if (agentSelect.disabled) return;
   rememberAgent(agentSelect.value);
+  renderKbTray();
 });
 
 input.addEventListener("input", () => {

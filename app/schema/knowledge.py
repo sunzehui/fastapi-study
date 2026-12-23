@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field, field_validator, model_validator
 from qdrant_client.models import PointStruct
 
@@ -119,8 +121,13 @@ MAX_SEARCH_TOP_K = 20
 
 
 class SearchRequest(BaseModel):
+    mode: Literal["dense", "bm25", "hybrid"] | None = None
     question: str
     top_k: int | None = Field(default=None, ge=1, le=MAX_SEARCH_TOP_K)
+
+    candidate_factor: int = Field(default=4, ge=1, le=10)
+    rrf_k: int = Field(default=2, ge=1, le=100)
+    bm25_weight: float = Field(default=1.0, ge=0.1, le=5.0)
 
     @field_validator("question")
     @classmethod
@@ -132,6 +139,13 @@ class SearchRequest(BaseModel):
 
 
 class SearchHit(BaseModel):
+    id: str | None = None
+    rank: int | None = None
+    dense_score: float | None = None
+    dense_rank: int | None = None
+    bm25_score: float | None = None
+    bm25_rank: int | None = None
+    rrf_score: float | None = None
     text: str
     source: str
     score: float

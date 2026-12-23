@@ -175,6 +175,13 @@
             <label class="search-question" for="search-question">问题
               <input id="search-question" type="text" autocomplete="off" placeholder="例如：FastAPI 是什么？">
             </label>
+            <label for="search-mode">召回方式
+              <select id="search-mode">
+                <option value="hybrid" selected>混合检索 · RRF</option>
+                <option value="dense">向量检索 · Dense</option>
+                <option value="bm25">全文检索 · BM25</option>
+              </select>
+            </label>
             <label class="search-topk" for="search-top-k">Top K
               <input id="search-top-k" type="number" min="1" max="20" step="1" value="5" inputmode="numeric">
             </label>
@@ -184,6 +191,42 @@
           <p id="search-status" class="param-hint" role="status" aria-live="polite" hidden></p>
           <p id="search-empty" class="empty" hidden>没有命中的知识块</p>
           <ol id="search-results" class="search-results" role="list" aria-label="检索结果" tabindex="0" hidden></ol>
+        </section>
+
+        <section class="panel" id="recall-lab" aria-labelledby="lab-title">
+          <div class="queue-head">
+            <h2 id="lab-title">测试召回用例</h2>
+            <button class="ghost" type="button" id="lab-copy">从上方问题添加</button>
+          </div>
+          <p class="param-hint">每行一题，可在竖线后粘贴预期命中的原文。最多 30 题，用例与参数仅保存在本浏览器。</p>
+          <form id="lab-form">
+            <fieldset id="lab-inputs">
+              <textarea id="lab-cases" rows="4" aria-label="测试问题与预期原文" placeholder="如何处理请求参数错误？ | HTTP 422&#10;怎么验证用户身份？" required></textarea>
+              <div class="lab-grid">
+              {% for group, default in [('A', 'dense'), ('B', 'hybrid')] %}
+                <fieldset class="lab-group search-form">
+                  <legend>方案 {{ group }}</legend>
+                  <label>检索方式<select name="mode">
+                    {% for value, title in [('dense','向量'), ('bm25','BM25'), ('hybrid','混合')] %}
+                    <option value="{{ value }}" {% if default == value %}selected{% endif %}>{{ title }}</option>
+                    {% endfor %}
+                  </select></label>
+                  <label>Top K<input name="top_k" type="number" min="1" max="20" value="5" required></label>
+                  <label>候选倍数<input name="candidate_factor" type="number" min="1" max="10" value="4" required></label>
+                  <label>RRF k<input name="rrf_k" type="number" min="1" max="100" value="2" required></label>
+                  <label>BM25 权重<input name="bm25_weight" type="number" min="0.1" max="5" step="0.1" value="1" required></label>
+                </fieldset>
+              {% endfor %}
+              </div>
+              <p class="param-hint">混合检索每路取 Top K × 候选倍数。向量权重固定为 1；RRF k 越大，名次间的分差越小。</p>
+              <button class="primary" type="submit">运行对比</button>
+            </fieldset>
+          </form>
+          <button class="ghost" type="button" id="lab-stop" hidden>停止测试</button>
+          <p class="param-hint" id="lab-storage"></p>
+          <p role="status" id="lab-status"></p>
+          <div id="lab-summary" class="lab-grid"></div>
+          <div id="lab-results"></div>
         </section>
 
         <section class="panel" aria-labelledby="items-title">
@@ -210,6 +253,7 @@
       </div>
     </div>
   </div>
+  <script src="{{ url_for('static', path='/recall-lab.js') }}" defer></script>
   <script src="{{ url_for('static', path='/knowledge.js') }}" defer></script>
 </body>
 </html>

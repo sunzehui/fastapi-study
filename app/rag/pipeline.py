@@ -1,7 +1,41 @@
 from pathlib import Path
 
 from .embedding import embed_query
-from .store import ensure_collection, search
+from ..core.config import config
+from .store import ensure_collection, search, search_bm25
+
+
+def _rank(question, mode, collection, top_k, candidate_factor, rrf_k, bm25_weight):
+    """保留两路候选的原始分和排名，按点 ID 融合。"""
+    if mode not in ("dense", "bm25", "hybrid"):
+        raise ValueError("不支持的检索方式")
+    limit = top_k * candidate_factor if mode == "hybrid" else top_k
+    routes = {}
+    if mode != "bm25":
+        routes["dense"] = search(embed_query(question), limit=limit, collection=collection)
+    if mode != "dense":
+        routes["bm25"] = search_bm25(question, limit=limit, collection=collection)
+    hits = {}
+    for route, candidates in routes.items():
+        for rank, point in enumerate(candidates, 1):
+            payload = point.payload or {}
+            hit = hits.setdefault(point.id, {
+                "id": str(point.id), "text": payload.get("text", ""),
+                "source": payload.get("source", ""), "score": 0.0,
+            })
+            hit[f"{route}_rank"] = rank
+            hit[f"{route}_score"] = float(point.score)
+            if mode == "hybrid":
+                # 与 Qdrant 一致，公式使用从 0 开始的名次。
+                weight = bm25_weight if route == "bm25" else 1.0
+                hit["score"] += weight / (rrf_k + rank - 1)
+                hit["rrf_score"] = hit["score"]
+            else:
+                hit["score"] = float(point.score)
+    results = sorted(hits.values(), key=lambda h: -h["score"])[:top_k]
+    for rank, hit in enumerate(results, 1):
+        hit["rank"] = rank
+    return results
 
 
 def ingest_file(path: str | Path) -> int:
@@ -22,6 +56,10 @@ def retrieve(
     *,
     top_k: int | None = None,
     collection: str | None = None,
+    mode: str | None = None,
+    candidate_factor: int = 4,
+    rrf_k: int = 2,
+    bm25_weight: float = 1.0,
 ) -> list[dict]:
     """把问题向量化后检索最相似的知识块。
 
@@ -34,6 +72,9 @@ def retrieve(
     if not question.strip():
         return []
     ensure_collection(collection=collection)
+    if mode is not None:
+        return _rank(question, mode, collection, top_k or config.rag_top_k,
+                     candidate_factor, rrf_k, bm25_weight)
     vector = embed_query(question)
     return [
         {
