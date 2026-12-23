@@ -5,7 +5,7 @@
 ## 功能
 
 - **对话**：普通（`POST /api/chat`）与流式（`POST /api/chat/stream`，SSE）两种模式；参数校验、上下文长度限制与异常处理。
-- **会话管理**：会话/消息落库（SQLite 或 MySQL），绑定 Agent，支持列表、新建、详情、删除。
+- **会话管理**：会话/消息落库（PostgreSQL），绑定 Agent，支持列表、新建、详情、删除。
 - **Agent**：
   - `ledger` 账本助手（默认）：进销存记账、查询与改删；写操作先生成待确认记录，由用户确认或取消。
   - `general` 通用助手：不调用工具，直接回答一般问题。
@@ -20,7 +20,16 @@
 
 ## 快速开始
 
-环境：Python 3.14+、[uv](https://docs.astral.sh/uv/)；前端测试需要 Node.js。
+环境：Python 3.14+、[uv](https://docs.astral.sh/uv/)、PostgreSQL；前端测试需要 Node.js。
+
+提前启动 PostgreSQL，并准备空的应用程序库与测试库：
+
+```sql
+CREATE DATABASE fastapi_chat;
+CREATE DATABASE fastapi_chat_test;
+```
+
+应用库与测试库均需为空库；旧 MySQL/SQLite 数据不迁移。
 
 ```bash
 uv sync
@@ -49,7 +58,8 @@ uv run uvicorn app.main:app --reload
 | `BASE_URL` | 是 | OpenAI 兼容接口地址 |
 | `API_KEY` | 是 | 接口密钥 |
 | `MODEL` | 是 | 模型名 |
-| `DATABASE_URL` | 是 | 数据库连接串，例如 `sqlite:///./app.db` 或 `mysql+pymysql://user:pass@host/db` |
+| `DATABASE_URL` | 是 | 数据库连接串，例如 `postgresql+psycopg://user:password@127.0.0.1:5432/fastapi_chat` |
+| `TEST_DATABASE_URL` | 测试必需 | 后端测试用 PostgreSQL 连接串，例如 `postgresql+psycopg://user:password@127.0.0.1:5432/fastapi_chat_test`；应用运行不需要 |
 
 RAG 相关配置有默认值，可选覆盖：
 
@@ -111,12 +121,15 @@ scripts/             # rag_env_check.py 环境自检脚本
 ## 测试
 
 ```bash
-# 后端
-PYTHONPATH=. uv run --with pytest pytest -q
+# 后端（需要独立的 PostgreSQL 测试库）
+export TEST_DATABASE_URL='postgresql+psycopg://user:password@127.0.0.1:5432/fastapi_chat_test'
+PYTHONPATH=.:tests uv run --with pytest pytest -q
 
 # 前端（纯函数与模块逻辑）
 node --test tests/*.test.js
 ```
+
+测试会 `TRUNCATE` 该测试库的全部应用表并重置自增序列，必须使用与应用库独立的空测试库，禁止指向需要保留数据的数据库；应用与测试都不迁移旧 MySQL/SQLite 数据。
 
 ## 文档
 
