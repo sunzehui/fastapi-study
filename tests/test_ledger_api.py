@@ -121,6 +121,24 @@ class PendingConfirmationTest(unittest.TestCase):
         self.assertEqual(resp.status_code, 409)
         self.assertEqual(len(self.db.exec(select(LedgerEntry)).all()), 1)
 
+    def test_confirm_create_preserves_occurred_at_in_postgresql(self):
+        queued = self.queue(
+            "ledger_create_entry",
+            {
+                "product_name": "苹果",
+                "amount": "15",
+                "occurred_at": "2026-12-01T08:30:00+08:00",
+            },
+        )
+        response = self.confirm(queued["pending_id"])
+        self.assertEqual(response.status_code, 200)
+        entry = self.db.get(LedgerEntry, response.json()["entry"]["id"])
+        self.assertEqual(entry.occurred_at.year, 2026)
+        self.assertEqual(entry.occurred_at.month, 12)
+        self.assertEqual(entry.occurred_at.day, 1)
+        self.assertEqual(entry.occurred_at.hour, 0)
+        self.assertEqual(entry.occurred_at.minute, 30)
+
 
 if __name__ == "__main__":
     unittest.main()

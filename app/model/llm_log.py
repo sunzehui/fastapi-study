@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import Text, func
 from sqlmodel import Field, Session, SQLModel, select
@@ -61,6 +61,7 @@ def create_call_log(
     completion_tokens: int | None = None,
     total_tokens: int | None = None,
     duration_ms: int = 0,
+    created_at: datetime | None = None,
     tool_calls: list[dict] | None = None,
 ) -> LlmCallLog:
     log = LlmCallLog(
@@ -77,6 +78,7 @@ def create_call_log(
         completion_tokens=completion_tokens,
         total_tokens=total_tokens,
         duration_ms=duration_ms,
+        created_at=created_at or utcnow(),
     )
     db.add(log)
     db.commit()
@@ -120,6 +122,10 @@ def finish_tool(
     db.commit()
 
 
+def _as_utc(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
 def _conditions(
     *,
     session_id: str | None,
@@ -136,9 +142,9 @@ def _conditions(
     if status:
         conditions.append(LlmCallLog.status == status)
     if start:
-        conditions.append(LlmCallLog.created_at >= start)
+        conditions.append(LlmCallLog.created_at >= _as_utc(start))
     if end:
-        conditions.append(LlmCallLog.created_at <= end)
+        conditions.append(LlmCallLog.created_at <= _as_utc(end))
     return conditions
 
 

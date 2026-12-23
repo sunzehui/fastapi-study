@@ -1,5 +1,6 @@
 import json
 import unittest
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest import mock
 
@@ -364,6 +365,18 @@ class AdminListTest(unittest.TestCase):
         self.assertEqual(body["total"], 3)
         self.assertEqual(len(body["items"]), 1)
         self.assertEqual(body["items"][0]["id"], 2)
+
+    def test_filters_by_created_at_in_postgresql(self):
+        old_id = seed_log(turn_id="old", created_at=datetime(2026, 12, 1, tzinfo=UTC))
+        new_id = seed_log(turn_id="new", created_at=datetime(2026, 12, 2, tzinfo=UTC))
+        response = client.get(
+            "/api/admin/llm-logs",
+            params={"start": "2026-12-02T00:00:00", "end": "2026-12-02T23:59:59"},
+        )
+        self.assertEqual(response.status_code, 200)
+        ids = [item["id"] for item in response.json()["items"]]
+        self.assertIn(new_id, ids)
+        self.assertNotIn(old_id, ids)
 
 
 class AdminDetailTest(unittest.TestCase):
