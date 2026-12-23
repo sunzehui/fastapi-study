@@ -78,7 +78,7 @@ def create_call_log(
         completion_tokens=completion_tokens,
         total_tokens=total_tokens,
         duration_ms=duration_ms,
-        created_at=created_at or utcnow(),
+        created_at=_as_aware_utc(created_at or utcnow()),
     )
     db.add(log)
     db.commit()
@@ -122,8 +122,9 @@ def finish_tool(
     db.commit()
 
 
-def _as_utc(value: datetime) -> datetime:
-    return value if value.tzinfo else value.replace(tzinfo=UTC)
+def _as_aware_utc(value: datetime) -> datetime:
+    # SQLModel UTCDateTime rejects naive datetimes; treat them as UTC.
+    return value if value.utcoffset() is not None else value.replace(tzinfo=UTC)
 
 
 def _conditions(
@@ -142,9 +143,9 @@ def _conditions(
     if status:
         conditions.append(LlmCallLog.status == status)
     if start:
-        conditions.append(LlmCallLog.created_at >= _as_utc(start))
+        conditions.append(LlmCallLog.created_at >= _as_aware_utc(start))
     if end:
-        conditions.append(LlmCallLog.created_at <= _as_utc(end))
+        conditions.append(LlmCallLog.created_at <= _as_aware_utc(end))
     return conditions
 
 

@@ -374,9 +374,41 @@ class AdminListTest(unittest.TestCase):
             params={"start": "2026-12-02T00:00:00", "end": "2026-12-02T23:59:59"},
         )
         self.assertEqual(response.status_code, 200)
-        ids = [item["id"] for item in response.json()["items"]]
-        self.assertIn(new_id, ids)
+        body = response.json()
+        self.assertEqual(body["total"], 1)
+        ids = [item["id"] for item in body["items"]]
+        self.assertEqual(ids, [new_id])
         self.assertNotIn(old_id, ids)
+
+    def test_created_at_filter_boundaries_single_bounds_and_offset(self):
+        first_id = seed_log(
+            turn_id="first", created_at=datetime(2026, 12, 2, 0, 0, tzinfo=UTC)
+        )
+        second_id = seed_log(
+            turn_id="second", created_at=datetime(2026, 12, 2, 10, 0, tzinfo=UTC)
+        )
+
+        start_only = client.get(
+            "/api/admin/llm-logs", params={"start": "2026-12-02T10:00:00"}
+        ).json()
+        self.assertEqual(start_only["total"], 1)
+        self.assertEqual([item["id"] for item in start_only["items"]], [second_id])
+
+        end_only = client.get(
+            "/api/admin/llm-logs", params={"end": "2026-12-02T00:00:00"}
+        ).json()
+        self.assertEqual(end_only["total"], 1)
+        self.assertEqual([item["id"] for item in end_only["items"]], [first_id])
+
+        offset = client.get(
+            "/api/admin/llm-logs",
+            params={
+                "start": "2026-12-02T08:00:00+08:00",
+                "end": "2026-12-02T10:00:00+08:00",
+            },
+        ).json()
+        self.assertEqual(offset["total"], 1)
+        self.assertEqual([item["id"] for item in offset["items"]], [first_id])
 
 
 class AdminDetailTest(unittest.TestCase):

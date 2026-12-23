@@ -1,5 +1,6 @@
 import json
 import unittest
+from datetime import datetime
 from decimal import Decimal
 
 from fastapi.testclient import TestClient
@@ -133,11 +134,9 @@ class PendingConfirmationTest(unittest.TestCase):
         response = self.confirm(queued["pending_id"])
         self.assertEqual(response.status_code, 200)
         entry = self.db.get(LedgerEntry, response.json()["entry"]["id"])
-        self.assertEqual(entry.occurred_at.year, 2026)
-        self.assertEqual(entry.occurred_at.month, 12)
-        self.assertEqual(entry.occurred_at.day, 1)
-        self.assertEqual(entry.occurred_at.hour, 0)
-        self.assertEqual(entry.occurred_at.minute, 30)
+        self.assertEqual(
+            entry.occurred_at.replace(tzinfo=None), datetime(2026, 12, 1, 0, 30)
+        )
 
 
 if __name__ == "__main__":
