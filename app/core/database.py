@@ -1,11 +1,23 @@
 from contextlib import contextmanager
 from typing import Iterator
 
+from sqlalchemy.engine import make_url
 from sqlmodel import Session, SQLModel, create_engine
 
 from app.core.config import config
 
-engine = create_engine(config.database_url, pool_pre_ping=True)
+
+def validate_database_url(url: str) -> None:
+    if make_url(url).get_backend_name() != "postgresql":
+        raise ValueError("DATABASE_URL 必须是 postgresql+psycopg:// 连接串")
+
+
+validate_database_url(config.database_url)
+engine = create_engine(
+    config.database_url,
+    pool_pre_ping=True,
+    connect_args={"options": "-c TimeZone=UTC"},
+)
 
 
 def init_db() -> None:

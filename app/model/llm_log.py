@@ -1,15 +1,14 @@
 from datetime import datetime
 
 from sqlalchemy import Text, func
-from sqlalchemy.dialects.mysql import LONGTEXT
 from sqlmodel import Field, Session, SQLModel, select
 
 from .chat import utcnow
 
 
 def _long_text() -> Text:
-    # 长上下文/工具参数可能超过 MySQL 的 64KB TEXT，MySQL 下用 LONGTEXT
-    return Text().with_variant(LONGTEXT(), "mysql")
+    # 长上下文/工具参数可能很大，PostgreSQL 下使用不限长度的 TEXT
+    return Text()
 
 
 class LlmCallLog(SQLModel, table=True):
