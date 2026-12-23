@@ -14,18 +14,31 @@ def load_test_database_url(app_url: str | None = None) -> str:
     return value
 
 
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
 def _normalized(url):
+    query = url.query
+    host = str(query.get("host") or url.host or "").strip().lower()
+    if host in _LOOPBACK_HOSTS:
+        host = "localhost"
+    port = query.get("port") or url.port or 5432
+    try:
+        port = int(port)
+    except (TypeError, ValueError):
+        port = 5432
+    database = query.get("dbname") or url.database or url.username or ""
     return (
         url.get_backend_name(),
-        url.host or "",
-        url.port or 5432,
-        url.database or "",
+        host,
+        port,
+        database,
     )
 
 
 def validate_test_database_url(test_url: str, app_url: str | None) -> None:
     parsed = make_url(test_url)
-    if parsed.get_backend_name() != "postgresql":
+    if parsed.drivername != "postgresql+psycopg":
         raise RuntimeError(
             "TEST_DATABASE_URL 必须是 postgresql+psycopg:// 连接串"
         )
