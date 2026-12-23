@@ -59,7 +59,8 @@ uv run uvicorn app.main:app --reload
 | `API_KEY` | 是 | 接口密钥 |
 | `MODEL` | 是 | 模型名 |
 | `DATABASE_URL` | 是 | 数据库连接串，例如 `postgresql+psycopg://user:password@127.0.0.1:5432/fastapi_chat` |
-| `TEST_DATABASE_URL` | 测试必需 | 后端测试用 PostgreSQL 连接串，例如 `postgresql+psycopg://user:password@127.0.0.1:5432/fastapi_chat_test`；应用运行不需要 |
+
+后端测试还需在 shell 中导出 `TEST_DATABASE_URL`（不要写入 `.env`，应用配置不允许未知字段），例如 `postgresql+psycopg://user:password@127.0.0.1:5432/fastapi_chat_test`；应用运行不需要该变量。
 
 RAG 相关配置有默认值，可选覆盖：
 
