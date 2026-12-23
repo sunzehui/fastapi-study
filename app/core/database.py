@@ -8,7 +8,7 @@ from app.core.config import config
 
 
 def validate_database_url(url: str) -> None:
-    if make_url(url).get_backend_name() != "postgresql":
+    if make_url(url).drivername != "postgresql+psycopg":
         raise ValueError("DATABASE_URL 必须是 postgresql+psycopg:// 连接串")
 
 

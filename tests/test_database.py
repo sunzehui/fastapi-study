@@ -11,6 +11,7 @@ def test_validate_database_url_accepts_postgresql():
     "url",
     [
         "mysql+pymysql://u:pass@127.0.0.1:3306/fastapi_chat",
+        "postgresql://u@127.0.0.1:5432/fastapi_chat",
         "sqlite:///./app.db",
     ],
 )
