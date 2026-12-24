@@ -28,11 +28,11 @@ def missing_bases(names: list[str]) -> list[str]:
 def retrieve_knowledge(
     question: str, bases: list[str], *, top_k: int | None = None
 ) -> dict:
-    """按所选知识库逐一检索，合并后按相似度取全局前 top_k 条。"""
+    """按所选知识库逐一混合检索（向量 + BM25，RRF 融合），合并后按融合分取全局前 top_k 条。"""
     limit = top_k or config.rag_top_k
     hits: list[dict] = []
     for name in bases:
-        for hit in retrieve(question, top_k=limit, collection=name):
+        for hit in retrieve(question, top_k=limit, collection=name, mode="hybrid"):
             text = str(hit.get("text") or "").strip()
             if not text:
                 continue

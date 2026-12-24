@@ -70,8 +70,8 @@ def patch_knowledge(
         calls["exists"].append(name)
         return name in existing
 
-    def fake_retrieve(question, *, top_k=None, collection=None):
-        calls["retrieve"].append((question, collection, top_k))
+    def fake_retrieve(question, *, top_k=None, collection=None, mode=None):
+        calls["retrieve"].append((question, collection, top_k, mode))
         if error:
             raise error
         return list((hits_by_base or {}).get(collection, []))
@@ -132,8 +132,8 @@ def test_chat_injects_knowledge_and_returns_hits(monkeypatch):
 
     assert calls["exists"] == ["kb1", "kb2"]
     assert calls["retrieve"] == [
-        ("怎么退货", "kb1", config.rag_top_k),
-        ("怎么退货", "kb2", config.rag_top_k),
+        ("怎么退货", "kb1", config.rag_top_k, "hybrid"),
+        ("怎么退货", "kb2", config.rag_top_k, "hybrid"),
     ]
 
 
@@ -292,9 +292,10 @@ def test_normalize_bases_trims_dedupes_and_caps():
 
 
 def test_retrieve_knowledge_merges_sorts_limits_and_truncates(monkeypatch):
-    def fake_retrieve(question, *, top_k=None, collection=None):
+    def fake_retrieve(question, *, top_k=None, collection=None, mode=None):
         assert question == "问题"
         assert top_k == 2
+        assert mode == "hybrid"
         return {
             "a": [
                 {"text": "  " + "甲" * 2000 + "  ", "source": "", "score": 0.5},

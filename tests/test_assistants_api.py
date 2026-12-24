@@ -26,8 +26,8 @@ def patch_bases(monkeypatch, existing=("kb1", "kb2"), hits_by_base=None, error=N
         calls["exists"].append(name)
         return name in existing
 
-    def fake_retrieve(question, *, top_k=None, collection=None):
-        calls["retrieve"].append((question, collection, top_k))
+    def fake_retrieve(question, *, top_k=None, collection=None, mode=None):
+        calls["retrieve"].append((question, collection, top_k, mode))
         if error:
             raise error
         return list((hits_by_base or {}).get(collection, []))
@@ -209,7 +209,7 @@ def test_chat_uses_bound_bases_and_custom_prompt(monkeypatch):
     data = response.json()
     assert data["knowledge"]["bases"] == ["kb1"]
     assert [hit["base"] for hit in data["knowledge"]["hits"]] == ["kb1"]
-    assert calls["retrieve"] == [("怎么退货", "kb1", 5)]
+    assert calls["retrieve"] == [("怎么退货", "kb1", 5, "hybrid")]
     system = completions.calls[0]["messages"][0]["content"]
     assert "你是严格的售后专员，只回答退换货问题。" in system
     assert "仅依据以上资料作答" in system
@@ -227,7 +227,7 @@ def test_chat_uses_bound_bases_and_custom_prompt(monkeypatch):
     )
     assert response2.status_code == 200
     assert response2.json()["knowledge"]["bases"] == ["kb2"]
-    assert calls["retrieve"][-1] == ("发票怎么开", "kb2", 5)
+    assert calls["retrieve"][-1] == ("发票怎么开", "kb2", 5, "hybrid")
     system2 = completions2.calls[0]["messages"][0]["content"]
     assert "新的提示词" in system2
     assert "你是严格的售后专员" not in system2
@@ -247,7 +247,7 @@ def test_stream_assistant_scope_prompt_and_no_hits(monkeypatch):
     assert response.status_code == 200
     events = parse_sse(response.text)
     assert events[0]["knowledge"]["bases"] == ["kb1"]
-    assert calls["retrieve"] == [("怎么退货", "kb1", 5)]
+    assert calls["retrieve"] == [("怎么退货", "kb1", 5, "hybrid")]
     assert "你是售后专员。" in completions.calls[0]["messages"][0]["content"]
 
     patch_bases(monkeypatch, existing=("kb1",), hits_by_base={})

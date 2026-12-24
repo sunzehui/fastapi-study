@@ -344,7 +344,7 @@ function renderKnowledgeCard(container, knowledge) {
       base.textContent = `知识库：${hit.base || "—"}`;
 
       const score = document.createElement("span");
-      score.textContent = `相似度：${window.KnowledgePicker.formatScore(hit.score)}`;
+      score.textContent = `相关度：${window.KnowledgePicker.formatScore(hit.score)}`;
 
       row.append(source, base, score);
 
