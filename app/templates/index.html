@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Chat · FastAPI Study</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='/vendor/katex/katex.min.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', path='/chat.css') }}">
 </head>
 <body>
@@ -95,6 +96,7 @@
   </div>
   <script src="{{ url_for('static', path='/vendor/axios.min.js') }}" defer></script>
   <script src="{{ url_for('static', path='/vendor/marked.min.js') }}" defer></script>
+  <script src="{{ url_for('static', path='/vendor/katex/katex.min.js') }}" defer></script>
   <script src="{{ url_for('static', path='/vendor/dompurify.min.js') }}" defer></script>
   <script src="{{ url_for('static', path='/markdown.js') }}" defer></script>
   <script src="{{ url_for('static', path='/sse.js') }}" defer></script>
