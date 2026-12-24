@@ -103,6 +103,36 @@ class WriteToolTest(unittest.TestCase):
 
         self.assertEqual(payload["amount"], "15.00")
 
+    def test_create_derives_unit_price_from_amount_and_quantity(self):
+        payload = self.run_tool(
+            "ledger_create_entry",
+            {"product_name": "苹果", "quantity": "3", "amount": "15"},
+        )
+
+        self.assertEqual(payload["unit_price"], "5.00")
+        self.assertEqual(payload["amount"], "15.00")
+        self.assertIn("单价 5.00", payload["summary"])
+        stored = self.pending_payload(payload["pending_id"])
+        self.assertEqual(stored["unit_price"], "5.00")
+        self.assertEqual(stored["amount"], "15.00")
+
+    def test_create_rounds_derived_unit_price_to_cents(self):
+        payload = self.run_tool(
+            "ledger_create_entry",
+            {"product_name": "苹果", "quantity": "3", "amount": "10"},
+        )
+
+        self.assertEqual(payload["unit_price"], "3.33")
+
+    def test_create_rejects_zero_quantity_when_deriving_unit_price(self):
+        payload = self.run_tool(
+            "ledger_create_entry",
+            {"product_name": "苹果", "quantity": "0", "amount": "15"},
+        )
+
+        self.assertIn("error", payload)
+        self.assertIn("数量为 0", payload["error"])
+
     def test_create_warns_when_amount_disagrees_with_unit_price(self):
         payload = self.run_tool(
             "ledger_create_entry",

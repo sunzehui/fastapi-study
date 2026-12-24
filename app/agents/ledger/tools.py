@@ -123,16 +123,23 @@ def _create(db: Session, args: dict, session_id: str) -> str:
     if not product_name:
         raise ValueError("product_name 不能为空")
     quantity = _quantity(rest.pop("quantity", 1))
-    unit_price = _money(rest.pop("unit_price", 0))
+    raw_unit_price = rest.pop("unit_price", None)
     raw_amount = rest.pop("amount", None)
-    expected = _money(quantity * unit_price)
     warning = None
     if raw_amount is None:
-        amount = expected
+        unit_price = _money(0 if raw_unit_price in (None, "") else raw_unit_price)
+        amount = _money(quantity * unit_price)
     else:
         amount = _money(raw_amount)
-        if unit_price and amount != expected:
-            warning = f"金额 {amount} 与数量×单价 {expected} 不一致，已按你给的金额记录"
+        if raw_unit_price in (None, ""):
+            if not quantity:
+                raise ValueError("数量为 0，无法按总金额计算单价")
+            unit_price = _money(amount / quantity)
+        else:
+            unit_price = _money(raw_unit_price)
+            expected = _money(quantity * unit_price)
+            if unit_price and amount != expected:
+                warning = f"金额 {amount} 与数量×单价 {expected} 不一致，已按你给的金额记录"
     payload = _normalized(rest)
     payload.update(
         {
@@ -156,7 +163,14 @@ def _create(db: Session, args: dict, session_id: str) -> str:
         payload=payload,
         summary=summary,
     )
-    return _awaiting(pending.id, pending.action, summary, amount=payload["amount"], warning=warning)
+    return _awaiting(
+        pending.id,
+        pending.action,
+        summary,
+        amount=payload["amount"],
+        unit_price=payload["unit_price"],
+        warning=warning,
+    )
 
 
 def _update(db: Session, args: dict, session_id: str) -> str:
@@ -249,7 +263,10 @@ TOOL_SPECS = [
                     "product_name": {"type": "string", "description": "商品或项目名称"},
                     "direction": DIRECTION_SCHEMA,
                     "quantity": {"type": "number", "description": "数量，默认 1"},
-                    "unit_price": {"type": "number", "description": "单价"},
+                    "unit_price": {
+                        "type": "number",
+                        "description": "单价；省略且提供了 amount 与 quantity 时按 总金额÷数量 计算",
+                    },
                     "amount": {
                         "type": "number",
                         "description": "总金额；省略时按数量×单价计算",
@@ -381,6 +398,8 @@ def build_system_prompt(today: date | None = None) -> str:
         "把工具返回的 summary 原样复述给用户，说明需要他在页面上点“确认”后才生效，"
         "不要声称已经记好。\n"
         "2. 不知道 entry_id 时先调用 ledger_list_entries 查询，绝不编造 id。\n"
-        "3. 合计、找零等算术交给工具，不要自己心算后写进金额。\n"
+        "3. 合计、找零等算术交给工具，不要自己心算后写进金额。"
+        "用户只给总价和数量时，把 amount 和 quantity 传给工具、省略 unit_price，由工具算出单价；"
+        "只给数量和单价时省略 amount，由工具算总金额。\n"
         "4. 与记账无关的问题正常回答，不必调用工具。"
     )
