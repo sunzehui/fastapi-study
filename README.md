@@ -6,16 +6,17 @@
 
 - **对话**：普通（`POST /api/chat`）与流式（`POST /api/chat/stream`，SSE）两种模式；参数校验、上下文长度限制与异常处理。助手回复按 Markdown 渲染，支持 GFM 与 LaTeX 公式（`$...$` 行内、`$$...$$` 或 `\[...\]` 块级，本地 KaTeX 离线渲染）。
 - **会话管理**：会话/消息落库（PostgreSQL），绑定 Agent，支持列表、新建、详情、删除。
+- **助手入口**：根路径 `/assistants`（标题「智囊团」）为助手选择页，卡片展示助手 logo（代码中配置：内置助手在各自 Agent 类的 `logo` 属性，`KNOWLEDGE_AGENT_LOGO` 用于知识助手）与描述；选中后进入 `/chat/{agent}` 与该助手对话，聊天页顶部显示当前助手 logo 与名称徽标，「切换助手」返回选择页，侧边栏只展示该助手的历史会话。卡片上的「绑定知识库」可为内置助手（如食谱助手、通用助手）绑定 1–5 个知识库（可为空表示不检索），保存后该助手对话时自动检索绑定的知识库并注入资料。
 - **Agent**：
-  - `ledger` 账本助手（默认）：进销存记账、查询与改删；写操作先生成待确认记录，由用户确认或取消。记账时支持总价与数量反算单价、数量与单价算总价。
+  - `pantry` 食谱助手（默认）：记录食材（名称、数量、单位、分类、过期时间）、查询库存与临期提醒；写操作先生成待确认记录，由用户确认或取消。
   - `general` 通用助手：不调用工具，直接回答一般问题。
 - **知识库**：
   - 多知识库管理（列表、新建、删除），知识库名即 Qdrant 集合名，数据互相隔离。
   - 入库流程：上传解析（PDF / Word / TXT / Markdown / EPUB，由 Docling 转换为 Markdown 文本）→ 切分（定长 / 按行 / 按段）→ 向量化 → 写入。
   - 条目浏览（游标分页）、单条删除、整库清空、库内检索预览。
   - 知识库页面 `/knowledge`（列表）、`/knowledge/new`（新建）、`/knowledge/base/{name}`（入库与条目管理）。
-- **聊天接入知识库**：输入框左下角「知识库」按钮可多选（最多 5 个），选择结果保存在本地；发送时后端校验知识库存在后逐库做混合检索（向量 + BM25，RRF 融合）、按融合分合并排序，把命中片段与「依据资料润色回答、标注来源、不编造」的要求注入系统提示。回答上方展示可展开的知识卡片（来源、所属库、相关度、片段），用户消息下方标注所用知识库。流式与非流式均支持。
-- **知识助手后台**：`/admin/assistants` 新建、编辑、删除知识助手；每个助手可绑定 1–5 个知识库并设置独立提示词。对话页选中助手后检索范围由服务端锁定为所绑定的知识库（忽略请求里传入的 `knowledge_bases`，知识库缺失时直接报错），并叠加「仅依据本轮检索资料作答」的约束；修改助手配置后，已有会话从下一次提问起生效。管理接口：`GET/POST /api/admin/assistants`、`PUT/DELETE /api/admin/assistants/{id}`。
+- **聊天接入知识库**：聊天页不再手动勾选知识库；检索范围由当前助手在后台配置的知识库决定（知识助手页面/接口配置），普通助手默认不检索。发送时后端校验知识库存在后逐库做混合检索（向量 + BM25，RRF 融合）、按融合分合并排序，把命中片段与「依据资料润色回答、标注来源、不编造」的要求注入系统提示。回答上方展示可展开的知识卡片（来源、所属库、相关度、片段），用户消息下方标注所用知识库。流式与非流式均支持。
+- **知识助手后台**：`/admin/assistants` 新建、编辑、删除知识助手；每个助手可绑定 1–5 个知识库并设置独立提示词。在 `/chat/{知识助手id}` 对话页中检索范围由服务端锁定为所绑定的知识库（忽略请求里传入的 `knowledge_bases`，知识库缺失时直接报错），并叠加「仅依据本轮检索资料作答」的约束；修改助手配置后，已有会话从下一次提问起生效。管理接口：`GET/POST /api/admin/assistants`、`PUT/DELETE /api/admin/assistants/{id}`。
 - **调用日志后台**：`/admin` 查看每次 LLM 调用（含工具调用的多轮）的请求消息、响应、工具调用、token 用量、耗时与错误，支持按会话、模型、状态、时间筛选。
 
 ## 快速开始
@@ -42,7 +43,8 @@ uv run uvicorn app.main:app --reload
 
 | 地址 | 说明 |
 | --- | --- |
-| http://127.0.0.1:8000/ | 聊天页 |
+| http://127.0.0.1:8000/ | 助手选择页（同 `/assistants`） |
+| http://127.0.0.1:8000/chat/{agent} | 指定助手的聊天页，顶部显示当前助手，只列该助手的历史会话 |
 | http://127.0.0.1:8000/knowledge | 知识库列表 |
 | http://127.0.0.1:8000/knowledge/new | 新建知识库 |
 | http://127.0.0.1:8000/knowledge/base/{name} | 知识库入库与条目管理 |
@@ -80,11 +82,12 @@ RAG 相关配置有默认值，可选覆盖：
 | `GET` | `/api/health` | 健康检查 |
 | `POST` | `/api/chat` | 对话；请求 `{q, messages, session_id, knowledge_bases?}`，返回 `{role, content, pending, knowledge?}` |
 | `POST` | `/api/chat/stream` | 流式对话；SSE 推送 `content` 增量、`tools`、`pending`、`knowledge`（首帧，若选了知识库）、`error`，以 `[DONE]` 结束 |
-| `GET` / `POST` | `/api/sessions` | 会话列表 / 新建会话（可指定 `agent`） |
+| `GET` / `POST` | `/api/sessions` | 会话列表（可按 `agent` 筛选） / 新建会话（可指定 `agent`） |
 | `GET` / `DELETE` | `/api/sessions/{id}` | 会话详情 / 删除会话 |
-| `GET` | `/api/agents` | Agent 列表 |
-| `POST` | `/api/ledger/pending/{id}/confirm` | 确认待执行的写操作 |
-| `POST` | `/api/ledger/pending/{id}/cancel` | 取消待执行的写操作 |
+| `GET` | `/api/agents` | Agent 列表（含内置助手绑定知识库与 `builtin` 标记） |
+| `PUT` | `/api/agents/{name}/knowledge` | 为内置助手绑定知识库 `{bases}`（最多 5 个，传空数组清空绑定） |
+| `POST` | `/api/pantry/pending/{id}/confirm` | 确认待执行的写操作 |
+| `POST` | `/api/pantry/pending/{id}/cancel` | 取消待执行的写操作 |
 | `GET` | `/api/admin/llm-logs` | LLM 调用日志列表（筛选：`session_id`、`model`、`status`、`start`、`end`、分页） |
 | `GET` | `/api/admin/llm-logs/{id}` | 调用日志详情 |
 | `POST` | `/api/knowledge/upload` | 上传并解析文件（返回纯文本） |
@@ -106,7 +109,7 @@ RAG 相关配置有默认值，可选覆盖：
 app/
   main.py            # FastAPI 入口、页面路由与静态资源挂载
   api/               # 路由：chat / session / knowledge / admin / health
-  agents/            # Agent 抽象、注册表、通用助手、账本助手（ledger 含模型/工具/接口）
+  agents/            # Agent 抽象、注册表、通用助手、食谱助手（pantry 含模型/工具/接口）
   core/              # 配置（.env）与数据库
   model/             # SQLModel 表：会话、消息、LLM 调用日志等
   schema/            # Pydantic 请求/响应模型
@@ -135,7 +138,7 @@ node --test tests/*.test.js
 ## 文档
 
 - [docs/rag-environment.md](docs/rag-environment.md)：RAG 环境骨架、已实现环节与自检脚本
-- `docs/superpowers/specs/`、`docs/superpowers/plans/`：会话持久化、日志后台、账本 Agent、知识库预览、多知识库等设计与实施记录
+- `docs/superpowers/specs/`、`docs/superpowers/plans/`：会话持久化、日志后台、账本 Agent（已替换为食谱助手）、知识库预览、多知识库等设计与实施记录
 
 ## 已知限制
 

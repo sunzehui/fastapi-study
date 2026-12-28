@@ -21,8 +21,8 @@ engine = create_engine(
 
 
 def init_db() -> None:
-    from app.model import assistant, chat, llm_log  # noqa: F401  建表前需要先导入模型注册元数据
-    from app.agents.ledger import model as ledger  # noqa: F401
+    from app.model import agent_knowledge, assistant, chat, llm_log  # noqa: F401  建表前需要先导入模型注册元数据
+    from app.agents.pantry import model as pantry  # noqa: F401
 
     SQLModel.metadata.create_all(engine)
 

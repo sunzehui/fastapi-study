@@ -3,8 +3,8 @@ const assert = require("node:assert");
 const { label, pretty } = require("../app/static/tool-calls.js");
 
 test("已知工具映射为中文名", () => {
-  assert.strictEqual(label("ledger_list_entries"), "查询账目");
-  assert.strictEqual(label("ledger_create_entry"), "记账");
+  assert.strictEqual(label("pantry_list_items"), "查询食材");
+  assert.strictEqual(label("pantry_create_item"), "记录食材");
 });
 
 test("未知工具回退到原始名称", () => {

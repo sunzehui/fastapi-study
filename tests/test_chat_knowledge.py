@@ -172,7 +172,7 @@ def test_without_knowledge_bases_skips_retrieval_and_keeps_response_shape(monkey
     assert "knowledge" not in resp.json()
     assert calls == {"exists": [], "retrieve": []}
     assert completions.calls[0]["messages"][0]["content"] == (
-        get_agent("ledger").system_prompt()
+        get_agent("pantry").system_prompt()
     )
 
 

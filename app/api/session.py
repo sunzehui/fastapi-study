@@ -44,10 +44,11 @@ def to_public(chat_session: ChatSession, labels: dict[str, str]) -> dict:
 
 
 @router.get("", response_model=list[SessionPublic])
-def list_sessions(db: Session = Depends(get_session)):
-    sessions = db.exec(
-        select(ChatSession).order_by(ChatSession.updated_at.desc())
-    ).all()
+def list_sessions(agent: str | None = None, db: Session = Depends(get_session)):
+    stmt = select(ChatSession)
+    if agent:
+        stmt = stmt.where(ChatSession.agent == agent)
+    sessions = db.exec(stmt.order_by(ChatSession.updated_at.desc())).all()
     labels = _labels(db)
     return [to_public(item, labels) for item in sessions]
 

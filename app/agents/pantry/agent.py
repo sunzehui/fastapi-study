@@ -1,10 +1,12 @@
 from .tools import TOOL_SPECS, build_system_prompt, execute_tool_round
 
 
-class LedgerAgent:
-    name = "ledger"
-    label = "账本助手"
-    description = "进销存记账、查询与改删；写操作会先生成待确认记录"
+class PantryAgent:
+    name = "pantry"
+    label = "食谱助手"
+    logo = "🥕"
+    description = "记录食材、查询库存与临期提醒；写操作会先生成待确认记录"
+    bases = None
 
     def system_prompt(self) -> str:
         return build_system_prompt()

@@ -6,11 +6,11 @@
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   const LABELS = {
-    ledger_list_entries: "查询账目",
-    ledger_get_entry: "查看账目",
-    ledger_create_entry: "记账",
-    ledger_update_entry: "修改账目",
-    ledger_delete_entry: "删除账目",
+    pantry_list_items: "查询食材",
+    pantry_get_item: "查看食材",
+    pantry_create_item: "记录食材",
+    pantry_update_item: "修改食材",
+    pantry_delete_item: "删除食材",
   };
 
   function label(name) {

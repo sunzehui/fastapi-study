@@ -175,10 +175,10 @@ class SyncLoggingTest(unittest.TestCase):
             FakeSyncCompletions(
                 [
                     sync_response(
-                        assistant_tools(tool_call("c1", "ledger_list_entries", {})),
+                        assistant_tools(tool_call("c1", "pantry_list_items", {})),
                         usage(10, 5, 15),
                     ),
-                    sync_response(assistant_text("账上是空的"), usage(8, 3, 11)),
+                    sync_response(assistant_text("食材库是空的"), usage(8, 3, 11)),
                 ]
             )
         )
@@ -200,7 +200,7 @@ class SyncLoggingTest(unittest.TestCase):
 
         tools = get_tools(rows[0]["id"])
         self.assertEqual(len(tools), 1)
-        self.assertEqual(tools[0]["name"], "ledger_list_entries")
+        self.assertEqual(tools[0]["name"], "pantry_list_items")
         self.assertEqual(tools[0]["arguments"], "{}")
         self.assertEqual(tools[0]["result"], "[]")
         self.assertEqual(tools[0]["status"], "success")
@@ -253,7 +253,7 @@ class StreamLoggingTest(unittest.TestCase):
         self.use(
             FakeAsyncCompletions(
                 rounds=[
-                    tool_round("ledger_list_entries", {}),
+                    tool_round("pantry_list_items", {}),
                     [chunk("好"), usage_chunk(7, 2, 9)],
                 ]
             )
@@ -272,7 +272,7 @@ class StreamLoggingTest(unittest.TestCase):
 
         tools = get_tools(rows[0]["id"])
         self.assertEqual(len(tools), 1)
-        self.assertEqual(tools[0]["name"], "ledger_list_entries")
+        self.assertEqual(tools[0]["name"], "pantry_list_items")
         self.assertEqual(tools[0]["result"], "[]")
         self.assertEqual(tools[0]["status"], "success")
 

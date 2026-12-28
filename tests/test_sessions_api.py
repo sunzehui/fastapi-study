@@ -23,8 +23,8 @@ class SessionsApiTest(unittest.TestCase):
             set(data), {"id", "title", "agent", "agent_label", "created_at", "updated_at"}
         )
         self.assertEqual(data["title"], "新对话")
-        self.assertEqual(data["agent"], "ledger")
-        self.assertEqual(data["agent_label"], "账本助手")
+        self.assertEqual(data["agent"], "pantry")
+        self.assertEqual(data["agent_label"], "食谱助手")
 
     def test_list_orders_by_updated_at_desc(self):
         first = make_session()
@@ -35,6 +35,20 @@ class SessionsApiTest(unittest.TestCase):
         ids = [item["id"] for item in client.get("/api/sessions").json()]
 
         self.assertEqual(ids, [first, second])
+
+    def test_list_filters_by_agent(self):
+        first = make_session()
+        second = make_session()
+        with Session(test_engine) as db:
+            db.get(ChatSession, second).agent = "general"
+            db.add(db.get(ChatSession, second))
+            db.commit()
+
+        pantry_ids = [item["id"] for item in client.get("/api/sessions", params={"agent": "pantry"}).json()]
+        general_ids = [item["id"] for item in client.get("/api/sessions", params={"agent": "general"}).json()]
+
+        self.assertEqual(pantry_ids, [first])
+        self.assertEqual(general_ids, [second])
 
     def test_detail_returns_messages_in_order(self):
         session_id = make_session()

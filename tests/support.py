@@ -3,7 +3,7 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 import app.core.database as database
 from app.core.config import config
-from app.agents.ledger.model import LedgerEntry, LedgerPending
+from app.agents.pantry.model import PantryItem, PantryPending
 from app.model.assistant import KnowledgeAssistant
 from app.model.chat import ChatMessage, ChatSession
 from app.model.llm_log import LlmCallLog, LlmToolCall

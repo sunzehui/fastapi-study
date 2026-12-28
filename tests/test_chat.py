@@ -14,9 +14,9 @@ from sqlmodel import Session, select
 
 from app.main import app
 from app.core.config import config
-from app.agents.ledger.model import LedgerEntry, LedgerPending
+from app.agents.pantry.model import PantryItem, PantryPending
 from app.service import llm
-from app.agents.ledger.tools import TOOL_SPECS
+from app.agents.pantry.tools import TOOL_SPECS
 from support import make_session, reset_db, stored_messages, test_engine
 
 client = TestClient(app)
@@ -220,13 +220,13 @@ class StreamEndpointTest(unittest.TestCase):
 
         self.assertEqual(stored_messages(), [(self.session_id, "user", "hi")])
 
-    def ledger_rows(self):
+    def pantry_rows(self):
         with Session(test_engine) as db:
-            return db.exec(select(LedgerEntry)).all()
+            return db.exec(select(PantryItem)).all()
 
     def pending_rows(self):
         with Session(test_engine) as db:
-            return db.exec(select(LedgerPending)).all()
+            return db.exec(select(PantryPending)).all()
 
     def test_sends_tool_specs_and_system_prompt(self):
         completions = FakeAsyncCompletions([chunk("好")])
@@ -243,14 +243,14 @@ class StreamEndpointTest(unittest.TestCase):
     def test_streams_tool_round_then_final_answer(self):
         completions = FakeAsyncCompletions(
             rounds=[
-                tool_round("ledger_list_entries", {}),
+                tool_round("pantry_list_items", {}),
                 [chunk("你"), chunk("好")],
             ]
         )
         self.use_async(completions)
 
         resp = client.post(
-            "/api/chat/stream", json={"q": "我都记了啥", "session_id": self.session_id}
+            "/api/chat/stream", json={"q": "食材库里有啥", "session_id": self.session_id}
         )
 
         events = parse_sse(resp.text)
@@ -259,7 +259,7 @@ class StreamEndpointTest(unittest.TestCase):
             [
                 {
                     "id": "c1",
-                    "name": "ledger_list_entries",
+                    "name": "pantry_list_items",
                     "arguments": "{}",
                     "result": "[]",
                 }
@@ -268,7 +268,7 @@ class StreamEndpointTest(unittest.TestCase):
         self.assertEqual(events[1:], [{"content": "你"}, {"content": "好"}, "[DONE]"])
         second = completions.calls[1]["messages"]
         self.assertEqual([m["role"] for m in second][-2:], ["assistant", "tool"])
-        self.assertEqual(second[-2]["tool_calls"][0]["function"]["name"], "ledger_list_entries")
+        self.assertEqual(second[-2]["tool_calls"][0]["function"]["name"], "pantry_list_items")
         self.assertEqual(second[-2]["tool_calls"][0]["function"]["arguments"], "{}")
         self.assertEqual(second[-1]["tool_call_id"], "c1")
         self.assertEqual(second[-1]["content"], "[]")
@@ -276,14 +276,14 @@ class StreamEndpointTest(unittest.TestCase):
     def test_emits_tool_call_event_with_result(self):
         completions = FakeAsyncCompletions(
             rounds=[
-                tool_round("ledger_list_entries", {"product_name": "苹果"}),
+                tool_round("pantry_list_items", {"name": "鸡蛋"}),
                 [chunk("没找到")],
             ]
         )
         self.use_async(completions)
 
         resp = client.post(
-            "/api/chat/stream", json={"q": "苹果记了啥", "session_id": self.session_id}
+            "/api/chat/stream", json={"q": "鸡蛋记了啥", "session_id": self.session_id}
         )
 
         events = parse_sse(resp.text)
@@ -293,8 +293,8 @@ class StreamEndpointTest(unittest.TestCase):
                 "tools": [
                     {
                         "id": "c1",
-                        "name": "ledger_list_entries",
-                        "arguments": json.dumps({"product_name": "苹果"}, ensure_ascii=False),
+                        "name": "pantry_list_items",
+                        "arguments": json.dumps({"name": "鸡蛋"}, ensure_ascii=False),
                         "result": "[]",
                     }
                 ]
@@ -306,8 +306,8 @@ class StreamEndpointTest(unittest.TestCase):
         completions = FakeAsyncCompletions(
             rounds=[
                 tool_round(
-                    "ledger_create_entry",
-                    {"product_name": "苹果", "quantity": 3, "unit_price": 5},
+                    "pantry_create_item",
+                    {"name": "鸡蛋", "quantity": 3, "unit": "个"},
                 ),
                 [chunk("等你确认")],
             ]
@@ -315,45 +315,45 @@ class StreamEndpointTest(unittest.TestCase):
         self.use_async(completions)
 
         resp = client.post(
-            "/api/chat/stream", json={"q": "记一笔进货苹果", "session_id": self.session_id}
+            "/api/chat/stream", json={"q": "记录三颗鸡蛋", "session_id": self.session_id}
         )
 
         events = parse_sse(resp.text)
-        self.assertEqual(events[0]["tools"][0]["name"], "ledger_create_entry")
+        self.assertEqual(events[0]["tools"][0]["name"], "pantry_create_item")
         self.assertEqual(events[1]["pending"]["summary"], self.pending_rows()[0].summary)
         self.assertEqual(events[2:], [{"content": "等你确认"}, "[DONE]"])
-        self.assertEqual(self.ledger_rows(), [])
+        self.assertEqual(self.pantry_rows(), [])
         self.assertEqual(len(self.pending_rows()), 1)
 
     def test_persists_final_answer_after_tool_round(self):
         completions = FakeAsyncCompletions(
             rounds=[
-                tool_round("ledger_create_entry", {"product_name": "苹果", "amount": 15}),
+                tool_round("pantry_create_item", {"name": "鸡蛋", "quantity": 3}),
                 [chunk("已生成")],
             ]
         )
         self.use_async(completions)
 
         client.post(
-            "/api/chat/stream", json={"q": "记一笔", "session_id": self.session_id}
+            "/api/chat/stream", json={"q": "记录食材", "session_id": self.session_id}
         )
 
         self.assertEqual(
             stored_messages(),
             [
-                (self.session_id, "user", "记一笔"),
+                (self.session_id, "user", "记录食材"),
                 (self.session_id, "assistant", "已生成"),
             ],
         )
 
     def test_tool_rounds_are_capped(self):
         completions = FakeAsyncCompletions(
-            rounds=[tool_round("ledger_list_entries", {}, call_id=f"c{i}") for i in range(10)]
+            rounds=[tool_round("pantry_list_items", {}, call_id=f"c{i}") for i in range(10)]
         )
         self.use_async(completions)
 
         client.post(
-            "/api/chat/stream", json={"q": "我都记了啥", "session_id": self.session_id}
+            "/api/chat/stream", json={"q": "食材库里有啥", "session_id": self.session_id}
         )
 
         self.assertIn("tools", completions.calls[0])
@@ -420,20 +420,20 @@ class ChatEndpointTest(unittest.TestCase):
         self.assertEqual(stored_messages(), [])
 
 
-class LedgerToolChatTest(unittest.TestCase):
+class PantryToolChatTest(unittest.TestCase):
     def setUp(self):
         reset_db()
         self.session_id = make_session()
         self.db = Session(test_engine)
         self.addCleanup(self.db.close)
 
-    def ask(self, replies, q="记一笔进货苹果15元"):
+    def ask(self, replies, q="记录三个鸡蛋"):
         completions = FakeSyncCompletions(replies=replies)
         with mock.patch.object(llm, "_client", FakeSyncClient(completions)):
             resp = client.post("/api/chat", json={"q": q, "session_id": self.session_id})
         return resp, completions
 
-    def test_sends_ledger_tool_specs(self):
+    def test_sends_pantry_tool_specs(self):
         _, completions = self.ask([assistant_text("好的")])
 
         self.assertEqual(completions.calls[0]["tools"], TOOL_SPECS)
@@ -448,13 +448,13 @@ class LedgerToolChatTest(unittest.TestCase):
 
     def test_feeds_tool_result_back_and_answers(self):
         replies = [
-            assistant_tools(tool_call("c1", "ledger_list_entries", {})),
-            assistant_text("账上有一笔苹果"),
+            assistant_tools(tool_call("c1", "pantry_list_items", {})),
+            assistant_text("食材库里有鸡蛋"),
         ]
 
         resp, completions = self.ask(replies, q="我都记了些什么")
 
-        self.assertEqual(resp.json()["content"], "账上有一笔苹果")
+        self.assertEqual(resp.json()["content"], "食材库里有鸡蛋")
         second = completions.calls[1]["messages"]
         self.assertEqual([m["role"] for m in second][-2:], ["assistant", "tool"])
         self.assertEqual(second[-1]["tool_call_id"], "c1")
@@ -465,8 +465,8 @@ class LedgerToolChatTest(unittest.TestCase):
             assistant_tools(
                 tool_call(
                     "c1",
-                    "ledger_create_entry",
-                    {"product_name": "苹果", "quantity": 3, "unit_price": 5},
+                    "pantry_create_item",
+                    {"name": "鸡蛋", "quantity": 3, "unit": "个"},
                 )
             ),
             assistant_text("已生成待确认记录，请在页面点确认"),
@@ -474,15 +474,15 @@ class LedgerToolChatTest(unittest.TestCase):
 
         resp, _ = self.ask(replies)
 
-        self.assertEqual(self.db.exec(select(LedgerEntry)).all(), [])
-        queued = self.db.exec(select(LedgerPending)).all()
+        self.assertEqual(self.db.exec(select(PantryItem)).all(), [])
+        queued = self.db.exec(select(PantryPending)).all()
         self.assertEqual(len(queued), 1)
         self.assertEqual(resp.json()["pending"][0]["summary"], queued[0].summary)
 
     def test_persists_only_user_and_final_answer(self):
         replies = [
             assistant_tools(
-                tool_call("c1", "ledger_create_entry", {"product_name": "苹果", "amount": 15})
+                tool_call("c1", "pantry_create_item", {"name": "鸡蛋", "quantity": 3})
             ),
             assistant_text("已生成待确认记录"),
         ]
@@ -492,13 +492,13 @@ class LedgerToolChatTest(unittest.TestCase):
         self.assertEqual(
             stored_messages(),
             [
-                (self.session_id, "user", "记一笔进货苹果15元"),
+                (self.session_id, "user", "记录三个鸡蛋"),
                 (self.session_id, "assistant", "已生成待确认记录"),
             ],
         )
 
     def test_tool_rounds_are_capped(self):
-        replies = [assistant_tools(tool_call("c1", "ledger_list_entries", {}))] * 10
+        replies = [assistant_tools(tool_call("c1", "pantry_list_items", {}))] * 10
 
         _, completions = self.ask(replies)
 

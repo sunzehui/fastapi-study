@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>智囊团 · FastAPI Study</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='/knowledge.css') }}">
+  <style>
+    .assistant-list {
+      list-style: none;
+      margin: 12px 0 0;
+      padding: 0;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+      grid-auto-rows: 1fr;
+      gap: 10px;
+    }
+
+    .assistant-item {
+      display: flex;
+      min-width: 0;
+    }
+
+    .assistant-card {
+      flex: 1 1 auto;
+      min-width: 0;
+      min-height: 148px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 4px;
+      padding: 14px 16px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--bg);
+      color: var(--text);
+      text-decoration: none;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .assistant-card:hover,
+    .assistant-card:focus-within {
+      border-color: var(--focus);
+      background: var(--surface);
+    }
+
+    .assistant-card-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      width: 100%;
+    }
+
+    .assistant-card-logo {
+      flex: 0 0 auto;
+      display: grid;
+      place-items: center;
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: var(--surface);
+      font-size: 17px;
+      line-height: 1;
+    }
+
+    .assistant-card-name {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text);
+      text-decoration: none;
+    }
+
+    .assistant-card-name:hover {
+      text-decoration: underline;
+    }
+
+    .assistant-card-desc {
+      width: 100%;
+      margin: 0;
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--muted);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 3;
+      line-clamp: 3;
+      overflow: hidden;
+    }
+
+    .assistant-card.is-expanded .assistant-card-desc {
+      display: block;
+      -webkit-line-clamp: unset;
+      line-clamp: unset;
+      overflow: visible;
+    }
+
+    .assistant-expand {
+      margin-top: auto;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--focus);
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .assistant-expand:hover {
+      text-decoration: underline;
+    }
+
+    .assistant-expand[hidden] {
+      display: none;
+    }
+
+    .assistant-card-bases {
+      width: 100%;
+      font-size: 12px;
+      color: var(--muted);
+      overflow-wrap: anywhere;
+    }
+
+    .assistant-bind {
+      align-self: flex-start;
+      margin-top: 2px;
+      padding: 2px 8px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .assistant-bind:hover {
+      color: var(--text);
+      border-color: var(--muted);
+    }
+
+    .bind-dialog {
+      width: min(480px, 94vw);
+      max-height: 86vh;
+      padding: 20px;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      background: var(--bg);
+      color: var(--text);
+    }
+
+    .bind-dialog::backdrop {
+      background: rgb(15 20 30 / 45%);
+    }
+
+    .bind-dialog h2 {
+      margin: 0 0 6px;
+      font-size: 18px;
+    }
+
+    .bind-dialog form {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .bind-bases {
+      max-height: 50vh;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .bind-bases label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 8px;
+      border-radius: 8px;
+      font-size: 13px;
+      cursor: pointer;
+      overflow-wrap: anywhere;
+    }
+
+    .bind-bases label:hover {
+      background: var(--surface);
+    }
+
+    .bind-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    .bind-actions button {
+      min-width: 76px;
+      min-height: 36px;
+      font: inherit;
+      border-radius: 9px;
+      cursor: pointer;
+    }
+
+    .bind-actions .ghost {
+      font-size: 14px;
+    }
+
+    .bind-actions .primary {
+      padding: 6px 16px;
+    }
+
+    .assistant-card-kind {
+      font-size: 12px;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 0 8px;
+    }
+
+    @media (max-width: 560px) {
+      .kb-header {
+        flex-wrap: wrap;
+        align-items: flex-start;
+        gap: 8px;
+      }
+
+      .kb-nav {
+        flex-wrap: wrap;
+        gap: 10px;
+        font-size: 13px;
+      }
+
+      .assistant-list {
+        grid-template-columns: 1fr;
+        gap: 8px;
+      }
+
+      .assistant-card {
+        min-height: 0;
+        padding: 12px 14px;
+      }
+
+      .bind-dialog {
+        width: 100vw;
+        max-width: 100vw;
+        height: 100dvh;
+        max-height: 100dvh;
+        margin: 0;
+        border-radius: 0;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="kb">
+    <header class="kb-header">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <h1>智囊团</h1>
+        <span class="badge">选择助手开始对话</span>
+      </div>
+      <nav class="kb-nav" aria-label="页面导航">
+        <a href="/knowledge">知识库</a>
+        <a href="/admin/assistants">知识助手</a>
+        <a href="/admin">调用日志</a>
+      </nav>
+    </header>
+
+    <p class="demo-note">选中一位助手后进入该助手的对话页，每个助手只显示自己的历史会话。</p>
+
+    <section class="panel" aria-labelledby="assistants-title">
+      <div class="queue-head">
+        <h2 id="assistants-title">全部助手</h2>
+      </div>
+      <p id="assistants-loading" class="empty">正在加载助手…</p>
+      <p id="assistants-error" class="field-error" role="alert" hidden></p>
+      <ul id="assistant-list" class="assistant-list" hidden></ul>
+    </section>
+    <dialog id="bind-dialog" class="bind-dialog" aria-labelledby="bind-title">
+      <form id="bind-form">
+        <h2 id="bind-title">绑定知识库</h2>
+        <p id="bind-hint" class="param-hint">最多选择 5 个知识库，保存后该助手对话时会先检索这些知识库。</p>
+        <div id="bind-bases" class="bind-bases">
+          <p class="empty">正在加载知识库…</p>
+        </div>
+        <p id="bind-error" class="field-error" role="alert" hidden></p>
+        <div class="bind-actions">
+          <button type="button" id="bind-cancel" class="ghost">取消</button>
+          <button type="submit" id="bind-save" class="primary">保存</button>
+        </div>
+      </form>
+    </dialog>
+  </div>
+  <script src="{{ url_for('static', path='/vendor/axios.min.js') }}" defer></script>
+  <script src="{{ url_for('static', path='/agents-page.js') }}" defer></script>
+</body>
+</html>

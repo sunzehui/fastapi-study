@@ -38,6 +38,16 @@ test("list 请求会话列表接口", async () => {
   assert.deepStrictEqual(http.calls, [{ method: "GET", url: "/api/sessions" }]);
 });
 
+test("list 带 agent 时按助手筛选", async () => {
+  const http = fakeHttp({ "GET /api/sessions?agent=general": () => [] });
+  const client = createClient(http, fakeStorage());
+
+  assert.deepStrictEqual(await client.list("general"), []);
+  assert.deepStrictEqual(http.calls, [
+    { method: "GET", url: "/api/sessions?agent=general" },
+  ]);
+});
+
 test("create 请求创建接口", async () => {
   const created = { id: "s1", title: "新对话" };
   const http = fakeHttp({ "POST /api/sessions": () => created });

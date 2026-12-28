@@ -1,21 +1,42 @@
+import copy
+
 from sqlmodel import Session
 
+from ..model.agent_knowledge import AgentKnowledgeBound
 from ..model.assistant import KnowledgeAssistant
 from .base import Agent
 from .general.agent import GenericAgent
-from .ledger.agent import LedgerAgent
+from .pantry.agent import PantryAgent
 
-DEFAULT_AGENT = "ledger"
+DEFAULT_AGENT = "pantry"
+KNOWLEDGE_AGENT_LOGO = "📚"
 
 _AGENTS: dict[str, Agent] = {
-    agent.name: agent for agent in (LedgerAgent(), GenericAgent())
+    agent.name: agent for agent in (PantryAgent(), GenericAgent())
 }
+
+
+def is_builtin_agent(name: str) -> bool:
+    return name in _AGENTS
+
+
+def builtin_agent_names() -> list[str]:
+    return list(_AGENTS)
+
+
+def bound_bases(db: Session, name: str) -> list[str] | None:
+    """返回内置助手绑定的知识库；未绑定过返回 None（兼容请求里带的 knowledge_bases）。"""
+    row = db.get(AgentKnowledgeBound, name)
+    if row is None:
+        return None
+    return list(row.bases or [])
 
 
 class KnowledgeAgent(GenericAgent):
     def __init__(self, row: KnowledgeAssistant):
         self.name = row.id
         self.label = row.label
+        self.logo = KNOWLEDGE_AGENT_LOGO
         self.bases = list(row.bases)
         self.description = "仅检索：" + "、".join(self.bases)
         self.prompt = row.prompt
@@ -35,6 +56,11 @@ def get_agent(name: str | None = None, db: Session | None = None) -> Agent:
     agent = _AGENTS.get(key)
     if agent is None:
         raise ValueError(f"未知的 agent：{key}")
+    if db is not None:
+        bases = bound_bases(db, key)
+        if bases is not None:
+            agent = copy.copy(agent)
+            agent.bases = bases
     return agent
 
 

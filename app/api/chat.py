@@ -87,7 +87,13 @@ def _prepare_knowledge(
 
 def _scope(agent, body: ChatRequest) -> list[str]:
     if not isinstance(agent, KnowledgeAgent):
-        return body.knowledge_bases
+        bases = getattr(agent, "bases", None)
+        if bases is None:
+            return body.knowledge_bases
+        try:
+            return normalize_bases(bases)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
     try:
         bases = normalize_bases(agent.bases)
     except ValueError as exc:

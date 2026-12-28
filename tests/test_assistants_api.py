@@ -139,7 +139,7 @@ def test_assistant_crud_and_validation(monkeypatch):
     assert duplicate.status_code == 409
     builtin = client.post(
         "/api/admin/assistants",
-        json={"label": "账本助手", "prompt": "x", "bases": ["kb1"]},
+        json={"label": "食谱助手", "prompt": "x", "bases": ["kb1"]},
     )
     assert builtin.status_code == 409
 
@@ -174,6 +174,7 @@ def test_assistant_listed_and_bound_to_session(monkeypatch):
     listed = client.get("/api/agents").json()
     custom = next(item for item in listed if item["name"] == assistant["id"])
     assert custom["label"] == "售后助手"
+    assert custom["logo"] == "📚"
     assert custom["bases"] == ["kb1"]
 
     session = create_session(assistant["id"])

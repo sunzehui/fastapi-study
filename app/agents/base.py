@@ -6,7 +6,9 @@ from sqlmodel import Session
 class Agent(Protocol):
     name: str
     label: str
+    logo: str
     description: str
+    bases: list[str] | None
 
     def system_prompt(self) -> str: ...
 

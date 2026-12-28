@@ -8,7 +8,7 @@ from fastapi.templating import Jinja2Templates
 from app.api import admin, api, assistants, chat, knowledge, session
 from app.agents import api as agents_api
 from app.core.database import init_db
-from app.agents.ledger import api as ledger
+from app.agents.pantry import api as pantry
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -23,7 +23,7 @@ app = FastAPI(lifespan=lifespan)
 
 app.include_router(chat.router)
 app.include_router(session.router)
-app.include_router(ledger.router)
+app.include_router(pantry.router)
 app.include_router(admin.router)
 app.include_router(assistants.router)
 app.include_router(agents_api.router)
@@ -36,11 +36,21 @@ templates = Jinja2Templates(directory=BASE_DIR / "templates")
 
 @app.get("/")
 def index(request: Request):
-    return templates.TemplateResponse(request, "index.html")
+    return templates.TemplateResponse(request, "assistants_page.html")
+
+
+@app.get("/assistants")
+def assistants_page(request: Request):
+    return templates.TemplateResponse(request, "assistants_page.html")
+
+
+@app.get("/chat/{agent}")
+def chat_page(request: Request, agent: str):
+    return templates.TemplateResponse(request, "index.html", {"agent": agent})
 
 
 @app.get("/admin/assistants")
-def assistants_page(request: Request):
+def admin_assistants_page(request: Request):
     return templates.TemplateResponse(request, "assistants.html")
 
 

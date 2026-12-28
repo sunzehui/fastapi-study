@@ -2,7 +2,7 @@
   if (typeof module === "object" && module.exports) {
     module.exports = factory(root);
   } else {
-    root.LedgerActions = factory(root);
+    root.PantryActions = factory(root);
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function (root) {
   function detailOf(error) {
@@ -14,7 +14,7 @@
 
   function createClient(http) {
     async function send(pendingId, verb) {
-      const url = `/api/ledger/pending/${encodeURIComponent(pendingId)}/${verb}`;
+      const url = `/api/pantry/pending/${encodeURIComponent(pendingId)}/${verb}`;
       try {
         const { data } = await http.post(url);
         return data;

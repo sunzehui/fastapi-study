@@ -13,23 +13,19 @@ const newChatButton = document.getElementById("new-chat");
 const sessionListEl = document.getElementById("session-list");
 const sessionEmpty = document.getElementById("session-empty");
 const chatTitle = document.getElementById("chat-title");
-const agentSelect = document.getElementById("agent-select");
-const kbToggle = document.getElementById("kb-toggle");
-const kbToggleCount = document.getElementById("kb-toggle-count");
+const agentBadge = document.getElementById("agent-badge");
 const kbTray = document.getElementById("kb-tray");
-const kbPanel = document.getElementById("kb-panel");
-const kbPanelStatus = document.getElementById("kb-panel-status");
-const kbPanelList = document.getElementById("kb-panel-list");
 
 const store = window.ChatSessions.createClient(window.axios);
-const ledger = window.LedgerActions.createClient(window.axios);
-const knowledgePicker = window.KnowledgePicker.createClient(window.axios);
+const pantry = window.PantryActions.createClient(window.axios);
 
 let sessionsCache = [];
 
+const agentName = document.body.dataset.agent || "pantry";
+
 async function refreshSessions() {
   try {
-    sessionsCache = await store.list();
+    sessionsCache = await store.list(agentName);
   } catch {
     sessionsCache = [];
   }
@@ -37,7 +33,6 @@ async function refreshSessions() {
   const active = sessionsCache.find((item) => item.id === activeSessionId);
   if (active) {
     chatTitle.textContent = active.title;
-    syncAgentControl(active.agent);
   }
   return sessionsCache;
 }
@@ -51,251 +46,80 @@ let activeController = null;
 let activeSessionId = null;
 const historyMessage = [];
 
-const AGENT_STORAGE_KEY = "fastapi-chat.agent.v1";
 let agents = [];
-let selectedAgent = readStoredAgent();
+let agentAvailable = true;
 
-function readStoredAgent() {
-  try {
-    return localStorage.getItem(AGENT_STORAGE_KEY) || "ledger";
-  } catch {
-    return "ledger";
-  }
+function agentInfo(name) {
+  return agents.find((item) => item.name === name);
 }
 
-function rememberAgent(name) {
-  selectedAgent = name;
-  try {
-    localStorage.setItem(AGENT_STORAGE_KEY, name);
-  } catch {
-    // 存储不可用时只保留在当前页面
-  }
+function agentLabel(name) {
+  const info = agentInfo(name);
+  return info?.label || name;
 }
 
-function syncAgentControl(lockedAgent = null) {
-  if (lockedAgent) {
-    if (lockedAgent.startsWith("kb_") && !agents.some(a => a.name === lockedAgent)) {
-      const unavailable = new Option("知识助手不可用", lockedAgent);
-      unavailable.disabled = true;
-      agentSelect.append(unavailable);
-    }
-    agentSelect.value = lockedAgent;
-    agentSelect.disabled = true;
+function renderAgentBadge(logo, label) {
+  agentBadge.replaceChildren();
+  if (logo) {
+    const icon = document.createElement("span");
+    icon.className = "agent-badge-logo";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = logo;
+    agentBadge.append(icon);
+  }
+  const text = document.createElement("span");
+  text.textContent = label;
+  agentBadge.append(text);
+}
+
+function syncAgentBadge() {
+  if (!agentAvailable) {
+    agentBadge.textContent = "助手不可用";
+    agentBadge.title = "该助手不存在或已被删除，请返回切换助手";
+    input.disabled = true;
+    input.placeholder = "该助手不可用，请返回切换助手";
+    const hint = emptyState.querySelector(".empty-hint");
+    if (hint) hint.textContent = "该助手不存在或已被删除，请返回「切换助手」重新选择。";
     renderKbTray();
+    updateSendState();
     return;
   }
-  agentSelect.disabled = false;
-  if (selectedAgent) agentSelect.value = selectedAgent;
+  input.disabled = false;
+  input.placeholder = "给机器人发送消息…";
+  const info = agentInfo(agentName);
+  renderAgentBadge(info?.logo || "", info?.label || agentName);
+  agentBadge.title = `当前助手：${info?.label || agentName}`;
   renderKbTray();
+  updateSendState();
 }
 
 async function loadAgents() {
-  // 记住重新渲染前的选择，避免接口晚到时把用户已经选好的智能体重置掉
-  const previous = agentSelect.value;
   try {
     const { data } = await axios.get("/api/agents");
     agents = Array.isArray(data) ? data : [];
   } catch {
     agents = [];
   }
-  agentSelect.replaceChildren();
-  for (const agent of agents) {
-    const option = document.createElement("option");
-    option.value = agent.name;
-    option.textContent = agent.label;
-    option.title = agent.description || "";
-    agentSelect.append(option);
-  }
-  const preferred = previous || selectedAgent;
-  if (agents.length && !agents.some((agent) => agent.name === preferred)) {
-    selectedAgent = agents[0].name;
-  } else if (preferred) {
-    selectedAgent = preferred;
-  }
-  syncAgentControl();
-}
-
-let knowledgeBases = [];
-let selectedKnowledgeBases = window.KnowledgePicker.readStoredBases();
-let kbLoaded = false;
-let kbLoading = false;
-let kbError = "";
-let kbPanelOpen = false;
-
-async function loadKnowledgeBases({ silent = false } = {}) {
-  if (kbLoading) return;
-  kbLoading = true;
-  kbError = "";
-  if (!silent || !kbLoaded) renderKbPanel();
-  try {
-    knowledgeBases = await knowledgePicker.list();
-    kbLoaded = true;
-    const next = window.KnowledgePicker.reconcileSelection(
-      selectedKnowledgeBases,
-      knowledgeBases
-    );
-    if (next.length !== selectedKnowledgeBases.length) {
-      selectedKnowledgeBases = window.KnowledgePicker.writeStoredBases(next);
-    }
-  } catch (error) {
-    kbError = errorMessage(error);
-  } finally {
-    kbLoading = false;
-    renderKbTray();
-    renderKbPanel();
-  }
-}
-
-function setSelectedBases(next) {
-  selectedKnowledgeBases = window.KnowledgePicker.writeStoredBases(next);
-  renderKbTray();
-  syncKbPanelChecks();
+  agentAvailable = !agents.length || agents.some((item) => item.name === agentName);
+  syncAgentBadge();
 }
 
 function renderKbTray() {
   kbTray.replaceChildren();
-  kbToggle.disabled = agentSelect.value.startsWith("kb_");
-  if (kbToggle.disabled) {
-    closeKbPanel();
-    kbToggle.classList.remove("has-selection");
-    const bases = agents.find(a => a.name === agentSelect.value)?.bases || [];
-    kbToggleCount.hidden = true;
-    kbToggle.title = "检索范围由知识助手固定";
+  if (!agentAvailable) {
     kbTray.hidden = false;
-    kbTray.textContent = bases.length ? `仅检索：${bases.join("、")}` : "助手不可用，请新建对话";
+    kbTray.textContent = "助手不可用，请返回切换助手";
     return;
   }
-  const count = selectedKnowledgeBases.length;
-  kbTray.hidden = count === 0;
-  kbToggle.classList.toggle("has-selection", count > 0);
-  kbToggleCount.hidden = count === 0;
-  kbToggleCount.textContent = String(count);
-  kbToggle.title = count
-    ? `已选 ${count} 个知识库：${selectedKnowledgeBases.join("、")}`
-    : "选择知识库";
-
-  for (const name of selectedKnowledgeBases) {
-    const chip = document.createElement("span");
-    chip.className = "kb-chip";
-
-    const label = document.createElement("span");
-    label.className = "kb-chip-name";
-    label.textContent = name;
-    label.title = name;
-
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "kb-chip-remove";
-    remove.setAttribute("aria-label", `移除知识库：${name}`);
-    remove.textContent = "×";
-    remove.addEventListener("click", () => {
-      setSelectedBases(
-        window.KnowledgePicker.toggleBase(selectedKnowledgeBases, name)
-      );
-    });
-
-    chip.append(label, remove);
-    kbTray.append(chip);
-  }
-}
-
-function kbStatusHint() {
-  const count = selectedKnowledgeBases.length;
-  if (count >= window.KnowledgePicker.MAX_SELECTED) {
-    return `已选 ${count} 个，最多选择 ${window.KnowledgePicker.MAX_SELECTED} 个`;
-  }
-  return "选中后会先检索知识库资料，再结合资料润色回答。";
-}
-
-function renderKbPanel() {
-  if (!kbPanelOpen) return;
-  kbPanelList.replaceChildren();
-  kbPanelStatus.replaceChildren();
-  kbPanelStatus.hidden = false;
-
-  if (kbLoading && !kbLoaded) {
-    kbPanelStatus.textContent = "正在加载知识库…";
+  const assistant = agents.find((item) => item.name === agentName);
+  const bases = Array.isArray(assistant?.bases) ? assistant.bases : [];
+  if (!bases.length) {
+    kbTray.hidden = true;
+    kbTray.textContent = "";
     return;
   }
-  if (kbError) {
-    kbPanelStatus.append(`加载失败：${kbError} `);
-    const retry = document.createElement("button");
-    retry.type = "button";
-    retry.className = "kb-retry";
-    retry.textContent = "重试";
-    retry.addEventListener("click", () => loadKnowledgeBases());
-    kbPanelStatus.append(retry);
-    return;
-  }
-  if (!kbLoaded) {
-    kbPanelStatus.textContent = "正在加载知识库…";
-    return;
-  }
-  if (!knowledgeBases.length) {
-    kbPanelStatus.textContent = "还没有知识库，去「管理知识库」创建并上传文档后再来选择。";
-    return;
-  }
-
-  kbPanelStatus.textContent = kbStatusHint();
-  const full =
-    selectedKnowledgeBases.length >= window.KnowledgePicker.MAX_SELECTED;
-  for (const base of knowledgeBases) {
-    const item = document.createElement("li");
-    const option = document.createElement("label");
-    option.className = "kb-option";
-
-    const box = document.createElement("input");
-    box.type = "checkbox";
-    box.value = base.name;
-    box.checked = selectedKnowledgeBases.includes(base.name);
-    box.disabled = !box.checked && full;
-    box.addEventListener("change", () => {
-      setSelectedBases(
-        window.KnowledgePicker.toggleBase(selectedKnowledgeBases, base.name)
-      );
-    });
-
-    const name = document.createElement("span");
-    name.className = "kb-option-name";
-    name.textContent = base.name;
-    name.title = base.name;
-
-    const count = document.createElement("span");
-    count.className = "kb-option-count";
-    count.textContent = `${base.count ?? 0} 块`;
-
-    option.append(box, name, count);
-    item.append(option);
-    kbPanelList.append(item);
-  }
-}
-
-function syncKbPanelChecks() {
-  if (!kbPanelOpen || !kbLoaded || kbError || !knowledgeBases.length) return;
-  const full =
-    selectedKnowledgeBases.length >= window.KnowledgePicker.MAX_SELECTED;
-  for (const box of kbPanelList.querySelectorAll("input[type=checkbox]")) {
-    const checked = selectedKnowledgeBases.includes(box.value);
-    box.checked = checked;
-    box.disabled = !checked && full;
-  }
-  kbPanelStatus.textContent = kbStatusHint();
-}
-
-function openKbPanel() {
-  if (kbPanelOpen) return;
-  kbPanelOpen = true;
-  kbPanel.hidden = false;
-  kbToggle.setAttribute("aria-expanded", "true");
-  renderKbPanel();
-  loadKnowledgeBases({ silent: kbLoaded });
-}
-
-function closeKbPanel() {
-  if (!kbPanelOpen) return;
-  kbPanelOpen = false;
-  kbPanel.hidden = true;
-  kbToggle.setAttribute("aria-expanded", "false");
+  kbTray.hidden = false;
+  kbTray.textContent = `检索范围：${bases.join("、")}`;
 }
 
 function renderKnowledgeCard(container, knowledge) {
@@ -388,7 +212,7 @@ function setEmpty(visible) {
 }
 
 function updateSendState() {
-  sendButton.disabled = streaming || input.value.trim() === "";
+  sendButton.disabled = streaming || input.disabled || input.value.trim() === "";
 }
 
 function updateModeState() {
@@ -432,6 +256,7 @@ function createMessage(role, text = "", asMarkdown = false) {
     const avatar = document.createElement("div");
     avatar.className = "avatar";
     avatar.setAttribute("aria-hidden", "true");
+    avatar.textContent = agentInfo(agentName)?.logo || "🤖";
     wrap.append(avatar);
   }
 
@@ -452,14 +277,14 @@ function renderPendingCard(container, pending) {
 
   const summary = document.createElement("p");
   summary.className = "pending-summary";
-  summary.textContent = pending.summary || "待确认的账目变更";
+  summary.textContent = pending.summary || "待确认的食材变更";
 
   const actions = document.createElement("div");
   actions.className = "pending-actions";
 
   const confirm = document.createElement("button");
   confirm.type = "button";
-  confirm.textContent = pending.action === "delete" ? "确认删除" : "确认记账";
+  confirm.textContent = pending.action === "delete" ? "确认删除" : "确认保存";
 
   const cancel = document.createElement("button");
   cancel.type = "button";
@@ -477,8 +302,8 @@ function renderPendingCard(container, pending) {
     try {
       result =
         verb === "confirm"
-          ? await ledger.confirm(pending.pending_id)
-          : await ledger.cancel(pending.pending_id);
+          ? await pantry.confirm(pending.pending_id)
+          : await pantry.cancel(pending.pending_id);
     } catch (error) {
       confirm.disabled = cancel.disabled = false;
       status.textContent = `${label}失败：${error.message}`;
@@ -640,11 +465,16 @@ async function openSession(id) {
   }
   try {
     const session = await store.get(id);
+    if (session.agent !== agentName) {
+      await refreshSessions();
+      closeSidebar();
+      return;
+    }
     activeSessionId = session.id;
     store.setActiveId(session.id);
     renderMessages(session.messages);
     chatTitle.textContent = session.title;
-    syncAgentControl(session.agent);
+    syncAgentBadge();
     scrollToBottom(true);
     closeSidebar();
     input.focus();
@@ -664,7 +494,7 @@ function startDraft() {
   messagesEl.replaceChildren();
   setEmpty(true);
   chatTitle.textContent = "新对话";
-  syncAgentControl();
+  syncAgentBadge();
   renderSessionList(sessionsCache);
   scrollToBottom(true);
   input.focus();
@@ -787,8 +617,7 @@ async function streamReply(
   bubble,
   token,
   hideTyping,
-  controller,
-  knowledgeBases = []
+  controller
 ) {
   const holder = bubble.parentElement;
   const segments = [];
@@ -887,7 +716,6 @@ async function streamReply(
 
   try {
     const payload = { q: text, messages, session_id: activeSessionId };
-    if (knowledgeBases.length) payload.knowledge_bases = knowledgeBases;
     const response = await axios.post(
       "/api/chat/stream",
       payload,
@@ -952,11 +780,10 @@ async function streamReply(
 async function send() {
   const text = input.value.trim();
   if (!text || streaming) return;
-  closeKbPanel();
-
-  // 以页面上实际显示的智能体为准；会话锁定时下拉框里就是会话绑定的那个
-  const agentName = agentSelect.value || selectedAgent || "ledger";
-  if (!agentSelect.disabled) rememberAgent(agentName);
+  if (!agentAvailable) {
+    agentBadge.title = "该助手不存在或已被删除，请返回切换助手";
+    return;
+  }
 
   const token = ++generation;
   setStreaming(true);
@@ -971,7 +798,6 @@ async function send() {
       const session = await store.create(agentName);
       activeSessionId = session.id;
       store.setActiveId(session.id);
-      syncAgentControl(session.agent);
       sessionsCache = [session, ...sessionsCache];
       renderSessionList(sessionsCache);
     } catch {
@@ -984,8 +810,7 @@ async function send() {
   }
 
   const assistant = agents.find((item) => item.name === agentName);
-  const scoped = Array.isArray(assistant?.bases);
-  const kbNames = scoped ? assistant.bases.slice() : selectedKnowledgeBases.slice();
+  const kbNames = Array.isArray(assistant?.bases) ? assistant.bases.slice() : [];
   const requestMessages = historyMessage.slice();
   recordMessage("user", text);
   const userBubble = createMessage("user", text);
@@ -1012,8 +837,7 @@ async function send() {
         bubble,
         token,
         hideTyping,
-        controller,
-        scoped ? [] : kbNames
+        controller
       );
       if (token !== generation) return;
       if (reply) recordMessage("assistant", reply);
@@ -1024,7 +848,6 @@ async function send() {
         messages: requestMessages,
         session_id: activeSessionId,
       };
-      if (kbNames.length && !scoped) payload.knowledge_bases = kbNames;
       const { data } = await axios.post("/api/chat", payload, {
         signal: controller.signal,
       });
@@ -1060,12 +883,12 @@ async function send() {
 async function boot() {
   // 用户可能在加载过程中已经开始新对话/发送，这里用代次快照避免晚到的结果覆盖
   const token = generation;
-  loadKnowledgeBases({ silent: true });
   await loadAgents();
   if (token !== generation) return;
   const sessions = await refreshSessions();
   if (token !== generation) return;
   const lastId = store.getActiveId();
+  // 只恢复当前助手自己的会话，避免打开别的助手的历史对话
   const target = sessions.find((item) => item.id === lastId) ?? sessions[0];
   if (!target) {
     startDraft();
@@ -1074,11 +897,15 @@ async function boot() {
   try {
     const session = await store.get(target.id);
     if (token !== generation) return;
+    if (session.agent !== agentName) {
+      startDraft();
+      return;
+    }
     activeSessionId = session.id;
     store.setActiveId(session.id);
     renderMessages(session.messages);
     chatTitle.textContent = session.title;
-    syncAgentControl(session.agent);
+    syncAgentBadge();
     scrollToBottom(true);
   } catch {
     startDraft();
@@ -1096,12 +923,6 @@ modeButtons.forEach((button) => {
     mode = button.dataset.mode;
     updateModeState();
   });
-});
-
-agentSelect.addEventListener("change", () => {
-  if (agentSelect.disabled) return;
-  rememberAgent(agentSelect.value);
-  renderKbTray();
 });
 
 input.addEventListener("input", () => {
@@ -1139,30 +960,7 @@ sidebarToggle.addEventListener("click", () => {
 sidebarOverlay.addEventListener("click", closeSidebar);
 
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape") return;
-  if (kbPanelOpen) {
-    closeKbPanel();
-    kbToggle.focus();
-    return;
-  }
-  closeSidebar();
-});
-
-document.addEventListener("click", (event) => {
-  if (!kbPanelOpen) return;
-  if (
-    kbPanel.contains(event.target) ||
-    kbToggle.contains(event.target) ||
-    kbTray.contains(event.target)
-  ) {
-    return;
-  }
-  closeKbPanel();
-});
-
-kbToggle.addEventListener("click", () => {
-  if (kbPanelOpen) closeKbPanel();
-  else openKbPanel();
+  if (event.key === "Escape") closeSidebar();
 });
 
 window

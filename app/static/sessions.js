@@ -18,8 +18,9 @@
   }
 
   function createClient(http, storage = defaultStorage()) {
-    async function list() {
-      const { data } = await http.get("/api/sessions");
+    async function list(agent) {
+      const query = agent ? `?agent=${encodeURIComponent(agent)}` : "";
+      const { data } = await http.get(`/api/sessions${query}`);
       return data;
     }
 
